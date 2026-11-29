@@ -1,20 +1,35 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ListTree, Network, RotateCcw } from "lucide-react";
 
-import D3GraphCanvas, { type FocusRequest } from "./components/D3GraphCanvas";
+import D3GraphCanvas, { type FocusRequest } from "@/components/D3GraphCanvas";
 import ResourceDetailPanel, {
   type RelatedResourceItem,
-} from "./components/ResourceDetailPanel";
-import ResourceSearch from "./components/ResourceSearch";
+} from "@/components/ResourceDetailPanel";
+import ResourceSearch from "@/components/ResourceSearch";
+import ResourceTreeView from "@/components/ResourceTreeView";
 import ResourceTypeFilter, {
   type ViewPreset,
-} from "./components/ResourceTypeFilter";
+} from "@/components/ResourceTypeFilter";
+import { Button } from "@/components/ui/button";
+import {
+  RightSidebar,
+  Sidebar,
+  SidebarContent,
+  SidebarHeader,
+  SidebarInset,
+  SidebarMobileClose,
+  SidebarProvider,
+  SidebarTrigger,
+} from "@/components/ui/sidebar";
+import { useSidebar } from "@/components/ui/sidebar-context";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   edgeTypeColors,
   type GraphEdge,
   type GraphNode,
   type NodeHealth,
-} from "./types/graph";
-import { typeMapping } from "./types/resources";
+} from "@/types/graph";
+import { typeMapping } from "@/types/resources";
 
 export interface EdgeData {
   source: string;
@@ -227,8 +242,11 @@ const mergeDeltas = (deltas: Delta[]): Delta => {
   };
 };
 
+type ViewMode = "graph" | "tree";
+
 const readInitialUrlState = () => {
   const params = new URLSearchParams(window.location.search);
+  const view: ViewMode = params.get("view") === "tree" ? "tree" : "graph";
   const rawPreset = params.get("preset");
   const preset: ViewPreset =
     rawPreset && rawPreset in PRESETS ? (rawPreset as ViewPreset) : "workloads";
@@ -245,11 +263,29 @@ const readInitialUrlState = () => {
       )
     : null;
 
-  return { preset, select, issues, isolate, nsAllowlist };
+  return { view, preset, select, issues, isolate, nsAllowlist };
 };
+
+function SidebarSearch({
+  nodes,
+  onSelectNode,
+}: {
+  nodes: GraphNode[];
+  onSelectNode: (nodeId: string) => void;
+}) {
+  const { setOpenMobile } = useSidebar();
+  return (
+    <ResourceSearch
+      nodes={nodes}
+      onSelectNode={onSelectNode}
+      onAfterSelect={() => setOpenMobile(false)}
+    />
+  );
+}
 
 export default function Flow() {
   const [initialUrl] = useState(readInitialUrlState);
+  const [viewMode, setViewMode] = useState<ViewMode>(initialUrl.view);
   const [initialLoading, setInitialLoading] = useState<boolean>(true);
   const [initialGraphRendered, setInitialGraphRendered] =
     useState<boolean>(false);
@@ -281,8 +317,6 @@ export default function Flow() {
     initialUrl.select ? { nodeId: initialUrl.select, seq: 1 } : null,
   );
   const [detailRefreshKey, setDetailRefreshKey] = useState<number>(0);
-  const [mobileFiltersOpen, setMobileFiltersOpen] = useState<boolean>(false);
-  const [desktopFiltersOpen, setDesktopFiltersOpen] = useState<boolean>(true);
   const pendingDeltasRef = useRef<Delta[]>([]);
   const deltaFlushTimeoutRef = useRef<number | null>(null);
   const focusSeqRef = useRef<number>(initialUrl.select ? 1 : 0);
@@ -345,6 +379,9 @@ export default function Flow() {
 
   useEffect(() => {
     const params = new URLSearchParams();
+    if (viewMode === "tree") {
+      params.set("view", "tree");
+    }
     if (activePreset && activePreset !== "workloads") {
       params.set("preset", activePreset);
     }
@@ -380,6 +417,7 @@ export default function Flow() {
     isolated,
     issuesOnly,
     selectedResourceId,
+    viewMode,
   ]);
 
   const { nodes, edges, bridgedAllEdges } = useMemo(() => {
@@ -540,26 +578,6 @@ export default function Flow() {
     visibleResourceTypes,
   ]);
 
-  const healthSummary = useMemo(() => {
-    let healthy = 0;
-    let warning = 0;
-    let error = 0;
-    let total = 0;
-    for (const node of allNodes) {
-      if (
-        node.data.namespace &&
-        effectiveHiddenNamespaces.has(node.data.namespace)
-      ) {
-        continue;
-      }
-      total += 1;
-      if (node.data.health === "healthy") healthy += 1;
-      else if (node.data.health === "warning") warning += 1;
-      else if (node.data.health === "error") error += 1;
-    }
-    return { total, healthy, warning, error };
-  }, [allNodes, effectiveHiddenNamespaces]);
-
   const relatedResources = useMemo<RelatedResourceItem[]>(() => {
     if (!selectedResourceId) return [];
     const nodeMap = new Map(allNodes.map((n) => [n.id, n]));
@@ -628,9 +646,9 @@ export default function Flow() {
         }
       }
 
+      setInitialLoading(false);
       if (nextNodes.length === 0) {
         setInitialGraphRendered(true);
-        setInitialLoading(false);
       }
       setReconnecting(false);
       return;
@@ -836,12 +854,21 @@ export default function Flow() {
     focusSeqRef.current += 1;
     setSelectedResourceId(nodeId);
     setFocusRequest({ nodeId, seq: focusSeqRef.current });
-    setMobileFiltersOpen(false);
   }, []);
 
   const handleCloseDetails = useCallback(() => {
     setSelectedResourceId(null);
     setIsolated(false);
+  }, []);
+
+  const handleResetFilters = useCallback(() => {
+    setActivePreset("workloads");
+    setVisibleResourceTypes(new Set(PRESETS.workloads));
+    setNamespaceAllowlist(null);
+    setHiddenNamespaces(new Set());
+    setHiddenEdgeTypes(new Set());
+    setIssuesOnly(false);
+    setHideZeroReplicaSets(true);
   }, []);
 
   const handleInitialRenderComplete = useCallback(() => {
@@ -863,196 +890,146 @@ export default function Flow() {
     !hideZeroReplicaSets;
 
   return (
-    <div className="relative h-screen w-screen overflow-hidden">
-      <D3GraphCanvas
-        nodes={nodes}
-        edges={edges}
-        selectedNodeId={selectedResourceId}
-        focusRequest={focusRequest}
-        onNodeClick={setSelectedResourceId}
-        onBackgroundClick={handleBackgroundClick}
-        onInitialRenderComplete={handleInitialRenderComplete}
-      />
-
-      {isolated && selectedResourceId && (
-        <button
-          type="button"
-          onClick={() => setIsolated(false)}
-          className="absolute top-3 left-1/2 z-30 -translate-x-1/2 rounded-full border border-blue-400/40 bg-blue-500/20 px-3 py-1.5 text-xs font-medium text-blue-100 shadow-xl backdrop-blur-md hover:bg-blue-500/30"
-        >
-          Isolated view · Show all
-        </button>
-      )}
-
-      <div className="absolute inset-x-3 top-3 z-20 flex flex-col gap-2 sm:inset-x-auto sm:left-4 sm:top-4 sm:w-96">
-        <ResourceSearch nodes={nodes} onSelectNode={handleSelectNode} />
-        {selectedResourceId && (
-          <ResourceDetailPanel
-            resourceId={selectedResourceId}
-            refreshKey={detailRefreshKey}
-            relatedResources={relatedResources}
-            onSelectNode={handleSelectNode}
-            isolated={isolated}
-            onToggleIsolate={() => setIsolated((prev) => !prev)}
-            onClose={handleCloseDetails}
-            className="hidden sm:flex"
-          />
-        )}
-      </div>
-
-      <div className="absolute right-4 top-4 hidden flex-col items-end gap-2 sm:flex">
-        <button
-          type="button"
-          onClick={() => setDesktopFiltersOpen((isOpen) => !isOpen)}
-          className="flex items-center gap-1.5 rounded-xl border border-white/10 bg-zinc-950/80 px-3 py-2 text-xs font-semibold text-white shadow-2xl backdrop-blur-xl transition-colors hover:bg-zinc-900/90"
-          aria-expanded={desktopFiltersOpen}
-        >
-          <svg
-            className="h-3.5 w-3.5 text-white/70"
-            viewBox="0 0 16 16"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth={1.5}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          >
-            <path d="M2 3.5h12L9.5 8.5v4l-3 1.5v-5.5L2 3.5z" />
-          </svg>
-          <span>Filter</span>
-          {hasCustomFilters && (
-            <span className="h-1.5 w-1.5 rounded-full bg-blue-400" />
-          )}
-        </button>
-
-        {desktopFiltersOpen && (
-          <ResourceTypeFilter
-            allNodes={allNodes}
-            allEdges={allEdges}
-            visibleResourceTypes={visibleResourceTypes}
-            setVisibleResourceTypes={handleSetVisibleResourceTypes}
-            hiddenEdgeTypes={hiddenEdgeTypes}
-            setHiddenEdgeTypes={setHiddenEdgeTypes}
-            namespaces={availableNamespaces}
-            hiddenNamespaces={effectiveHiddenNamespaces}
-            setHiddenNamespaces={handleSetHiddenNamespaces}
-            activePreset={activePreset}
-            onSelectPreset={handleSelectPreset}
-            issuesOnly={issuesOnly}
-            setIssuesOnly={setIssuesOnly}
-            hideZeroReplicaSets={hideZeroReplicaSets}
-            setHideZeroReplicaSets={setHideZeroReplicaSets}
-          />
-        )}
-      </div>
-
-      <div className="absolute bottom-16 right-3 z-20 flex items-center gap-2.5 rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-[11px] text-white/80 shadow-xl backdrop-blur-md sm:bottom-4 sm:right-4">
-        <span className="flex items-center gap-1.5">
-          <span
-            className={`h-2 w-2 rounded-full ${
-              reconnecting ? "bg-amber-400 animate-pulse" : "bg-emerald-400"
-            }`}
-          />
-          <span>{reconnecting ? "Reconnecting" : "Live"}</span>
-        </span>
-        <span className="text-white/20">|</span>
-        <span className="tabular-nums text-white/70">
-          {nodes.length}/{healthSummary.total}
-        </span>
-        {(healthSummary.warning > 0 || healthSummary.error > 0) && (
-          <>
-            <span className="text-white/20">|</span>
-            <button
-              type="button"
-              onClick={() => setIssuesOnly((prev) => !prev)}
-              className={`flex items-center gap-2 rounded px-1.5 py-0.5 transition-colors ${
-                issuesOnly ? "bg-white/15 text-white" : "hover:bg-white/10"
-              }`}
-              title="Toggle issues only filter"
-            >
-              {healthSummary.warning > 0 && (
-                <span className="tabular-nums text-amber-400">
-                  {healthSummary.warning} warn
-                </span>
-              )}
-              {healthSummary.error > 0 && (
-                <span className="tabular-nums text-red-400">
-                  {healthSummary.error} err
-                </span>
-              )}
-            </button>
-          </>
-        )}
-      </div>
-
-      <div className="absolute inset-x-3 bottom-3 z-30 flex flex-col gap-2 sm:hidden">
-        {selectedResourceId && (
-          <ResourceDetailPanel
-            resourceId={selectedResourceId}
-            refreshKey={detailRefreshKey}
-            relatedResources={relatedResources}
-            onSelectNode={handleSelectNode}
-            isolated={isolated}
-            onToggleIsolate={() => setIsolated((prev) => !prev)}
-            onClose={handleCloseDetails}
-            className="max-h-[45vh] w-full"
-          />
-        )}
-
-        {mobileFiltersOpen && (
-          <ResourceTypeFilter
-            allNodes={allNodes}
-            allEdges={allEdges}
-            visibleResourceTypes={visibleResourceTypes}
-            setVisibleResourceTypes={handleSetVisibleResourceTypes}
-            hiddenEdgeTypes={hiddenEdgeTypes}
-            setHiddenEdgeTypes={setHiddenEdgeTypes}
-            namespaces={availableNamespaces}
-            hiddenNamespaces={effectiveHiddenNamespaces}
-            setHiddenNamespaces={handleSetHiddenNamespaces}
-            activePreset={activePreset}
-            onSelectPreset={handleSelectPreset}
-            issuesOnly={issuesOnly}
-            setIssuesOnly={setIssuesOnly}
-            hideZeroReplicaSets={hideZeroReplicaSets}
-            setHideZeroReplicaSets={setHideZeroReplicaSets}
-            className="max-h-[48vh] w-full"
-          />
-        )}
-
-        <button
-          type="button"
-          onClick={() => setMobileFiltersOpen((isOpen) => !isOpen)}
-          className="flex items-center gap-1.5 self-start rounded-xl border border-white/10 bg-zinc-950/80 px-3 py-2 text-xs font-semibold text-white shadow-2xl backdrop-blur-xl active:bg-zinc-900/90"
-          aria-expanded={mobileFiltersOpen}
-        >
-          <svg
-            className="h-3.5 w-3.5 text-white/70"
-            viewBox="0 0 16 16"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth={1.5}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          >
-            <path d="M2 3.5h12L9.5 8.5v4l-3 1.5v-5.5L2 3.5z" />
-          </svg>
-          <span>Filter</span>
-          {hasCustomFilters && (
-            <span className="h-1.5 w-1.5 rounded-full bg-blue-400" />
-          )}
-        </button>
-      </div>
-
-      {(initialLoading || !initialGraphRendered || reconnecting) && (
-        <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/45 backdrop-blur-sm">
-          <div className="flex flex-col items-center gap-3 text-white">
-            <div className="h-8 w-8 animate-spin rounded-full border-2 border-white/20 border-t-white" />
-            <div className="text-sm font-semibold tracking-wide">
-              {reconnecting ? `Reconnecting (${reconnectAttempt})` : "Loading"}
+    <SidebarProvider>
+      <Sidebar variant="inset">
+        <SidebarHeader className="relative z-20 gap-2">
+          <div className="flex items-center gap-1.5">
+            <div className="min-w-0 flex-1">
+              <SidebarSearch nodes={nodes} onSelectNode={handleSelectNode} />
             </div>
+            {hasCustomFilters && (
+              <Button
+                variant="outline"
+                size="icon"
+                onClick={handleResetFilters}
+                title="Reset filters"
+                aria-label="Reset filters"
+                className="h-10 w-10 shrink-0 text-muted-foreground hover:text-foreground md:h-8 md:w-8"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+              </Button>
+            )}
+            <SidebarMobileClose />
+          </div>
+        </SidebarHeader>
+
+        <SidebarContent>
+          <ResourceTypeFilter
+            allNodes={allNodes}
+            allEdges={allEdges}
+            visibleResourceTypes={visibleResourceTypes}
+            setVisibleResourceTypes={handleSetVisibleResourceTypes}
+            hiddenEdgeTypes={hiddenEdgeTypes}
+            setHiddenEdgeTypes={setHiddenEdgeTypes}
+            namespaces={availableNamespaces}
+            hiddenNamespaces={effectiveHiddenNamespaces}
+            setHiddenNamespaces={handleSetHiddenNamespaces}
+            activePreset={activePreset}
+            onSelectPreset={handleSelectPreset}
+            issuesOnly={issuesOnly}
+            setIssuesOnly={setIssuesOnly}
+            hideZeroReplicaSets={hideZeroReplicaSets}
+            setHideZeroReplicaSets={setHideZeroReplicaSets}
+          />
+        </SidebarContent>
+      </Sidebar>
+
+      <SidebarInset>
+        <div className="relative flex min-h-0 flex-1 overflow-hidden">
+          <div className="relative h-full min-w-0 flex-1">
+            {viewMode === "graph" ? (
+              <D3GraphCanvas
+                nodes={nodes}
+                edges={edges}
+                selectedNodeId={selectedResourceId}
+                focusRequest={focusRequest}
+                onNodeClick={setSelectedResourceId}
+                onBackgroundClick={handleBackgroundClick}
+                onInitialRenderComplete={handleInitialRenderComplete}
+              />
+            ) : (
+              <ResourceTreeView
+                nodes={nodes}
+                edges={edges}
+                selectedNodeId={selectedResourceId}
+                isolated={isolated}
+                issuesOnly={issuesOnly}
+                onSelectNode={setSelectedResourceId}
+              />
+            )}
+
+            <div className="absolute left-3 top-3 z-20 flex items-center gap-1.5">
+              <SidebarTrigger
+                variant="outline"
+                className="h-10 w-10 rounded-lg bg-card/90 text-muted-foreground shadow-sm backdrop-blur-md hover:text-foreground md:h-8 md:w-8"
+              />
+              <Tabs
+                value={viewMode}
+                onValueChange={(value) => setViewMode(value as ViewMode)}
+              >
+                <TabsList className="h-10 border border-border bg-card/90 shadow-sm backdrop-blur-md md:h-8">
+                  <TabsTrigger
+                    value="graph"
+                    className="gap-1.5 px-2.5 md:px-2"
+                    aria-label="Graph view"
+                  >
+                    <Network className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">Graph</span>
+                  </TabsTrigger>
+                  <TabsTrigger
+                    value="tree"
+                    className="gap-1.5 px-2.5 md:px-2"
+                    aria-label="Tree view"
+                  >
+                    <ListTree className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">Tree</span>
+                  </TabsTrigger>
+                </TabsList>
+              </Tabs>
+            </div>
+
+            {isolated && selectedResourceId && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setIsolated(false)}
+                className="absolute bottom-16 left-1/2 z-20 max-w-[calc(100vw-7rem)] -translate-x-1/2 truncate rounded-full bg-card/90 px-3 text-foreground shadow-sm backdrop-blur-md md:bottom-auto md:top-3"
+              >
+                Isolated view · Show all
+              </Button>
+            )}
+
+            {(initialLoading ||
+              (viewMode === "graph" && !initialGraphRendered) ||
+              reconnecting) && (
+              <div className="absolute inset-0 z-50 flex items-center justify-center bg-background/70 backdrop-blur-sm">
+                <div className="flex flex-col items-center gap-3 text-foreground">
+                  <div className="h-8 w-8 animate-spin rounded-full border-2 border-border border-t-foreground" />
+                  <div className="text-sm font-semibold tracking-wide">
+                    {reconnecting
+                      ? `Reconnecting (${reconnectAttempt})`
+                      : "Loading"}
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         </div>
-      )}
-    </div>
+      </SidebarInset>
+
+      <RightSidebar open={Boolean(selectedResourceId)} onClose={handleCloseDetails}>
+        {selectedResourceId && (
+          <ResourceDetailPanel
+            resourceId={selectedResourceId}
+            refreshKey={detailRefreshKey}
+            relatedResources={relatedResources}
+            onSelectNode={handleSelectNode}
+            isolated={isolated}
+            onToggleIsolate={() => setIsolated((prev) => !prev)}
+            onClose={handleCloseDetails}
+          />
+        )}
+      </RightSidebar>
+    </SidebarProvider>
   );
 }

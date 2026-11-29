@@ -1,6 +1,13 @@
-import { useResourceDetail } from "../hooks/useResourceDetail";
-import { edgeTypeColors } from "../types/graph";
-import { formatAge, type ResourceData } from "../types/resources";
+import type { ReactNode } from "react";
+import { X } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import { Separator } from "@/components/ui/separator";
+import { useResourceDetail } from "@/hooks/useResourceDetail";
+import { cn } from "@/lib/utils";
+import { edgeTypeColors } from "@/types/graph";
+import { formatAge, type ResourceData } from "@/types/resources";
 import ResourceIcon from "./ResourceIcon";
 
 export interface RelatedResourceItem {
@@ -22,6 +29,70 @@ interface ResourceDetailPanelProps {
   className?: string;
 }
 
+function DetailSection({
+  title,
+  count,
+  children,
+}: {
+  title: string;
+  count?: number;
+  children: ReactNode;
+}) {
+  return (
+    <section className="min-w-0 space-y-2 rounded-lg bg-background/45 px-3 py-2.5">
+      <div className="flex min-w-0 items-center gap-1.5">
+        <h3 className="truncate text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+          {title}
+        </h3>
+        {count !== undefined && (
+          <Badge
+            variant="secondary"
+            className="shrink-0 px-1.5 py-0 text-[10px] tabular-nums text-muted-foreground"
+          >
+            {count}
+          </Badge>
+        )}
+      </div>
+      <div>{children}</div>
+    </section>
+  );
+}
+
+function DetailRow({
+  label,
+  value,
+  valueClassName,
+}: {
+  label: string;
+  value: ReactNode;
+  valueClassName?: string;
+}) {
+  return (
+    <div className="flex min-w-0 items-baseline justify-between gap-3 py-0.5 text-xs">
+      <span className="shrink-0 text-muted-foreground">{label}</span>
+      <span
+        className={cn(
+          "min-w-0 truncate text-right text-foreground",
+          valueClassName,
+        )}
+      >
+        {value}
+      </span>
+    </div>
+  );
+}
+
+function parseResourceId(resourceId: string): {
+  resourceType: string;
+  name: string;
+} {
+  const parts = resourceId.split(":");
+  return {
+    resourceType: parts[0] || "Resource",
+    name: parts[parts.length - 1] || resourceId,
+  };
+}
+
 export default function ResourceDetailPanel({
   resourceId,
   refreshKey = 0,
@@ -39,465 +110,387 @@ export default function ResourceDetailPanel({
 
   if (!resourceId) return null;
 
+  const fallback = parseResourceId(resourceId);
+  const headerType = resource?.resourceType ?? fallback.resourceType;
+  const headerName = resource?.raw.metadata?.name ?? fallback.name;
+
   return (
     <div
-      className={`flex max-h-[85vh] w-full flex-col overflow-hidden rounded-lg border border-white/10 bg-white/5 shadow-xl backdrop-blur-md sm:w-96 ${className}`}
+      className={cn(
+        "flex min-h-0 flex-1 w-full flex-col overflow-hidden bg-sidebar text-sidebar-foreground",
+        className,
+      )}
     >
-      {/* Header */}
-      <div className="flex items-center justify-between p-3 border-b border-white/10 flex-shrink-0">
-        <h2 className="text-white text-sm font-semibold">Resource Details</h2>
-        <div className="flex items-center gap-1.5">
+      {/* Unified Header */}
+      <div className="flex shrink-0 items-center gap-2.5 px-3 py-2.5">
+        <ResourceIcon resourceType={headerType} className="h-7 w-7 shrink-0" />
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+            {headerType}
+          </div>
+          <div className="truncate text-sm font-semibold text-sidebar-foreground">
+            {headerName}
+          </div>
+        </div>
+        <div className="flex shrink-0 items-center gap-1">
           {onToggleIsolate && (
-            <button
-              type="button"
+            <Button
+              variant={isolated ? "default" : "outline"}
+              size="xs"
               onClick={onToggleIsolate}
-              className={`rounded px-2 py-0.5 text-[11px] font-medium transition-colors border ${
-                isolated
-                  ? "border-blue-400/50 bg-blue-500/25 text-blue-200 hover:bg-blue-500/35"
-                  : "border-white/15 bg-white/5 text-white/75 hover:bg-white/15 hover:text-white"
-              }`}
             >
               {isolated ? "Show All" : "Isolate"}
-            </button>
+            </Button>
           )}
-          <button
-            type="button"
+          <Button
+            variant="ghost"
+            size="icon"
             onClick={onClose}
-            className="text-white/70 hover:text-white transition-colors p-1 hover:bg-white/10 rounded"
             aria-label="Close details"
+            className="h-8 w-8 text-muted-foreground hover:text-foreground md:h-7 md:w-7"
           >
-          <svg
-            className="w-4 h-4"
-            fill="none"
-            stroke="currentColor"
-            viewBox="0 0 24 24"
-          >
-            <path
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeWidth={2}
-              d="M6 18L18 6M6 6l12 12"
-            />
-          </svg>
-        </button>
+            <X className="h-4 w-4" />
+          </Button>
         </div>
       </div>
+      <Separator className="bg-border/40" />
 
       {/* Content */}
-      <div className="flex-1 overflow-y-auto no-scrollbar">
+      <ScrollArea className="min-h-0 flex-1">
         {loading && (
-          <div className="flex items-center justify-center h-64">
-            <div className="text-white/70">Loading...</div>
+          <div className="flex h-64 items-center justify-center text-xs text-muted-foreground">
+            Loading...
           </div>
         )}
 
         {error && (
-          <div className="p-4">
-            <div className="bg-red-500/10 border border-red-500/20 rounded-lg p-4 text-red-400">
+          <div className="p-3">
+            <div className="rounded-md border border-destructive/50 bg-destructive/10 p-3 text-xs text-destructive-foreground">
               Error: {error.message}
             </div>
           </div>
         )}
 
         {resource && !loading && !error && (
-          <>
-            {/* Resource Header */}
-            <div className="p-3 border-b border-white/10 flex-shrink-0">
-              <div className="flex items-center gap-2">
-                <ResourceIcon
-                  resourceType={resource.resourceType}
-                  className="w-8 h-8"
-                />
-                <div className="flex-1 min-w-0">
-                  <div className="text-[10px] text-white/50 uppercase tracking-wide font-semibold">
-                    {resource.resourceType}
-                  </div>
-                  <div className="text-sm font-bold text-white truncate">
-                    {resource.raw.metadata?.name}
-                  </div>
-                </div>
-              </div>
-            </div>
+          <div className="space-y-2.5 px-3 py-2.5">
+            <ResourceSections resource={resource} />
 
-            {/* Content */}
-            <div className="p-3 space-y-3">
-              <OverviewTab resource={resource} />
-              {relatedResources.length > 0 && (
-                <div className="bg-white/5 rounded-lg p-2 border border-white/10">
-                  <h3 className="text-white font-semibold text-[10px] mb-2 uppercase tracking-wide">
-                    Related Resources ({relatedResources.length})
-                  </h3>
-                  <div className="space-y-1 max-h-48 overflow-y-auto no-scrollbar">
-                    {relatedResources.map((item) => (
-                      <button
-                        key={`${item.direction}:${item.edgeType}:${item.id}`}
-                        type="button"
-                        onClick={() => onSelectNode?.(item.id)}
-                        className="w-full flex items-center gap-2 rounded bg-white/5 hover:bg-white/10 p-1.5 text-left transition-colors"
+            {relatedResources.length > 0 && (
+              <DetailSection
+                title="Related Resources"
+                count={relatedResources.length}
+              >
+                <div className="-mx-1.5 space-y-0.5">
+                  {relatedResources.map((item) => (
+                    <Button
+                      key={`${item.direction}:${item.edgeType}:${item.id}`}
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => onSelectNode?.(item.id)}
+                      className="h-auto w-full min-w-0 justify-start gap-2 overflow-hidden rounded-md px-1.5 py-2 text-left hover:bg-sidebar-accent hover:text-sidebar-accent-foreground md:py-1.5"
+                    >
+                      <span className="text-[10px] text-muted-foreground">
+                        {item.direction === "out" ? "→" : "←"}
+                      </span>
+                      <ResourceIcon
+                        resourceType={item.resourceType}
+                        className="h-4 w-4 shrink-0"
+                      />
+                      <span className="min-w-0 flex-1 truncate text-xs font-normal text-foreground">
+                        {item.label}
+                      </span>
+                      <Badge
+                        variant="outline"
+                        className="shrink-0 gap-1 px-1.5 py-0 text-[10px] font-normal text-muted-foreground"
                       >
-                        <span className="text-[10px] text-white/50">
-                          {item.direction === "out" ? "→" : "←"}
-                        </span>
-                        <ResourceIcon
-                          resourceType={item.resourceType}
-                          className="w-4 h-4 flex-shrink-0"
-                        />
-                        <span className="flex-1 truncate text-xs text-white">
-                          {item.label}
-                        </span>
                         <span
-                          className="rounded-full px-1.5 py-0.5 text-[9px] text-white border border-white/10 flex-shrink-0"
+                          className="h-1.5 w-1.5 rounded-full"
                           style={{
-                            backgroundColor: `${edgeTypeColors[item.edgeType] ?? "#64748b"}33`,
+                            backgroundColor:
+                              edgeTypeColors[item.edgeType] ?? "#64748b",
                           }}
-                        >
-                          {item.edgeType}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
+                        />
+                        {item.edgeType}
+                      </Badge>
+                    </Button>
+                  ))}
                 </div>
-              )}
-            </div>
-          </>
+              </DetailSection>
+            )}
+          </div>
         )}
-      </div>
+      </ScrollArea>
     </div>
   );
 }
 
-function OverviewTab({ resource }: { resource: ResourceData }) {
+function ResourceSections({ resource }: { resource: ResourceData }) {
   const metadata = resource.raw.metadata || {};
   const spec = resource.raw.spec || {};
   const status = resource.raw.status || {};
 
+  const hasOverviewDetails = Boolean(
+    metadata.namespace || metadata.creationTimestamp || metadata.uid,
+  );
+  const hasStatus =
+    Object.keys(status).filter((v) => v !== "loadBalancer").length > 0;
+  const hasContainers =
+    resource.resourceType === "Pod" &&
+    Array.isArray(status.containerStatuses) &&
+    status.containerStatuses.length > 0;
+  const hasPorts =
+    resource.resourceType === "Service" &&
+    Array.isArray(spec.ports) &&
+    spec.ports.length > 0;
+  const hasSpecInfo =
+    hasPorts ||
+    resource.resourceType === "Deployment" ||
+    resource.resourceType === "CronJob" ||
+    resource.resourceType === "Job" ||
+    resource.resourceType === "HorizontalPodAutoscaler";
+  const labelEntries = metadata.labels ? Object.entries(metadata.labels) : [];
+  const dataEntries =
+    resource.resourceType === "ConfigMap" && resource.raw.data
+      ? Object.entries(resource.raw.data)
+      : [];
+
+  const statusReplicaFields = [
+    ["availableReplicas", status.availableReplicas],
+    ["readyReplicas", status.readyReplicas],
+    ["replicas", status.replicas],
+    ["fullyLabeledReplicas", status.fullyLabeledReplicas],
+    ["observedGeneration", status.observedGeneration],
+  ] as const;
+  const hasPrimaryStatus =
+    Boolean(status.phase) ||
+    statusReplicaFields.some(([, val]) => val !== undefined);
+
+  const phaseColor =
+    status.phase === "Running" || status.phase === "Active"
+      ? "font-semibold text-emerald-400"
+      : status.phase === "Pending"
+        ? "font-semibold text-amber-400"
+        : status.phase === "Failed"
+          ? "font-semibold text-red-400"
+          : "font-semibold text-foreground";
+
   return (
-    <div className="space-y-3">
-      {/* Basic Info */}
-      <div className="bg-white/5 rounded-lg p-2 border border-white/10">
-        <h3 className="text-white font-semibold text-[10px] mb-2 uppercase tracking-wide">
-          Basic Information
-        </h3>
-        <div className="space-y-1 text-xs">
-          <div className="flex justify-between">
-            <span className="text-white/60">Name</span>
-            <span className="text-white text-right">
-              {metadata.name}
-            </span>
-          </div>
-          {metadata.namespace && (
-            <div className="flex justify-between">
-              <span className="text-white/60">Namespace</span>
-              <span className="text-white">{metadata.namespace}</span>
-            </div>
-          )}
-          {metadata.creationTimestamp && (
-            <div className="flex justify-between">
-              <span className="text-white/60">Age</span>
-              <span className="text-white tabular-nums">
-                {formatAge(metadata.creationTimestamp)}
-              </span>
-            </div>
-          )}
-          {metadata.uid && (
-            <div className="flex justify-between">
-              <span className="text-white/60">UID</span>
-              <span className="text-white text-xs truncate max-w-xs">
-                {metadata.uid}
-              </span>
-            </div>
-          )}
-        </div>
-      </div>
+    <>
+      <DetailSection title="Overview">
+        {!hasOverviewDetails && metadata.name && (
+          <DetailRow label="Name" value={metadata.name} />
+        )}
+        {metadata.namespace && (
+          <DetailRow label="Namespace" value={metadata.namespace} />
+        )}
+        {metadata.creationTimestamp && (
+          <DetailRow
+            label="Age"
+            value={formatAge(metadata.creationTimestamp)}
+            valueClassName="tabular-nums"
+          />
+        )}
+        {metadata.uid && <DetailRow label="UID" value={metadata.uid} />}
+      </DetailSection>
 
-      {/* Labels */}
-      {metadata.labels && Object.keys(metadata.labels).length > 0 && (
-        <div className="bg-white/5 rounded-lg p-2 border border-white/10">
-          <h3 className="text-white font-semibold text-[10px] mb-2 uppercase tracking-wide">
-            Labels
-          </h3>
-          <div className="flex flex-wrap gap-1">
-            {Object.entries(metadata.labels).map(([key, value]) => (
-              <span
-                key={key}
-                className="px-2 py-0.5 bg-blue-500/20 text-blue-300 rounded-full text-[10px] border border-blue-500/30 break-all"
-              >
-                {key}: {value as string}
-              </span>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* Status */}
-      {Object.keys(status).filter((v) => v !== "loadBalancer").length > 0 && (
-        <div className="bg-white/5 rounded-lg p-2 border border-white/10">
-          <h3 className="text-white font-semibold text-[10px] mb-2 uppercase tracking-wide">
-            Status
-          </h3>
-          <div className="space-y-1 text-xs">
-            {status.phase && (
-              <div className="flex justify-between text-[10px] bg-white/5 p-1 rounded">
-                <span className="text-white/70">Phase</span>
-                <span
-                  className={`font-semibold ${
-                    status.phase === "Running" || status.phase === "Active"
-                      ? "text-green-400"
-                      : status.phase === "Pending"
-                        ? "text-yellow-400"
-                        : status.phase === "Failed"
-                          ? "text-red-400"
-                          : "text-white"
-                  }`}
-                >
-                  {status.phase}
-                </span>
-              </div>
-            )}
-            {status.availableReplicas !== undefined && (
-              <div className="flex justify-between text-[10px] bg-white/5 p-1 rounded">
-                <span className="text-white/70">availableReplicas</span>
-                <span className="text-white">{status.availableReplicas}</span>
-              </div>
-            )}
-            {status.fullyLabeledReplicas !== undefined && (
-              <div className="flex justify-between text-[10px] bg-white/5 p-1 rounded">
-                <span className="text-white/70">fullyLabeledReplicas</span>
-                <span className="text-white">
-                  {status.fullyLabeledReplicas}
-                </span>
-              </div>
-            )}
-            {status.observedGeneration !== undefined && (
-              <div className="flex justify-between text-[10px] bg-white/5 p-1 rounded">
-                <span className="text-white/70">observedGeneration</span>
-                <span className="text-white">{status.observedGeneration}</span>
-              </div>
-            )}
-            {status.readyReplicas !== undefined && (
-              <div className="flex justify-between text-[10px] bg-white/5 p-1 rounded">
-                <span className="text-white/70">readyReplicas</span>
-                <span className="text-white">{status.readyReplicas}</span>
-              </div>
-            )}
-            {status.replicas !== undefined && (
-              <div className="flex justify-between text-[10px] bg-white/5 p-1 rounded">
-                <span className="text-white/70">replicas</span>
-                <span className="text-white">{status.replicas}</span>
-              </div>
-            )}
-            {Array.isArray(status?.conditions) && (
-              <div>
-                <span className="text-white/60 block mb-1 text-[10px]">
+      {hasStatus && (
+        <DetailSection title="Status">
+          {status.phase && (
+            <DetailRow
+              label="Phase"
+              value={status.phase}
+              valueClassName={phaseColor}
+            />
+          )}
+          {statusReplicaFields.map(([label, val]) =>
+            val !== undefined ? (
+              <DetailRow
+                key={label}
+                label={label}
+                value={val}
+                valueClassName="tabular-nums"
+              />
+            ) : null,
+          )}
+          {Array.isArray(status.conditions) &&
+            status.conditions.length > 0 && (
+              <div className={cn("space-y-0.5", hasPrimaryStatus && "mt-2")}>
+                <div className="pb-0.5 text-[10px] font-medium text-muted-foreground">
                   Conditions
-                </span>
-                <div className="space-y-0.5">
-                  {status.conditions.map((condition, idx) => (
-                    <div
-                      key={idx}
-                      className="flex justify-between text-[10px] bg-white/5 p-1 rounded"
-                    >
-                      <span className="text-white/70">{condition.type}</span>
-                      <span
-                        className={
-                          condition.status === "True"
-                            ? "text-green-400"
-                            : "text-red-400"
-                        }
-                      >
-                        {condition.status}
-                      </span>
-                    </div>
-                  ))}
                 </div>
+                {status.conditions.map((condition, idx) => (
+                  <DetailRow
+                    key={idx}
+                    label={condition.type || "-"}
+                    value={condition.status || "-"}
+                    valueClassName={
+                      condition.status === "True"
+                        ? "font-medium text-emerald-400"
+                        : "font-medium text-red-400"
+                    }
+                  />
+                ))}
               </div>
             )}
-          </div>
-        </div>
+        </DetailSection>
       )}
 
-      {/* Resource-specific details */}
-      {resource.resourceType === "Pod" && status.containerStatuses && (
-        <div className="bg-white/5 rounded-lg p-2 border border-white/10">
-          <h3 className="text-white font-semibold text-[10px] mb-2 uppercase tracking-wide">
-            Containers
-          </h3>
-          <div className="space-y-2">
+      {hasSpecInfo && (
+        <>
+          {hasPorts && spec.ports && (
+            <DetailSection title="Ports">
+              {spec.ports.map((port, idx) => (
+                <DetailRow
+                  key={idx}
+                  label={port.name || `Port ${idx + 1}`}
+                  value={`${port.port}${port.targetPort ? ` → ${port.targetPort}` : ""} / ${port.protocol || "TCP"}`}
+                  valueClassName="tabular-nums"
+                />
+              ))}
+            </DetailSection>
+          )}
+
+          {resource.resourceType === "Deployment" && (
+            <DetailSection title="Deployment">
+              <DetailRow
+                label="Replicas"
+                value={`${status.readyReplicas || 0} / ${spec.replicas || 0}`}
+                valueClassName="tabular-nums"
+              />
+              <DetailRow
+                label="Strategy"
+                value={spec.strategy?.type || "RollingUpdate"}
+              />
+            </DetailSection>
+          )}
+
+          {resource.resourceType === "CronJob" && (
+            <DetailSection title="Schedule">
+              <DetailRow
+                label="Cron"
+                value={spec.schedule || "-"}
+                valueClassName="tabular-nums"
+              />
+            </DetailSection>
+          )}
+
+          {resource.resourceType === "Job" && (
+            <DetailSection title="Job Status">
+              <DetailRow
+                label="Active"
+                value={status.active ?? 0}
+                valueClassName="tabular-nums"
+              />
+              <DetailRow
+                label="Succeeded"
+                value={status.succeeded ?? 0}
+                valueClassName="tabular-nums text-emerald-400"
+              />
+              <DetailRow
+                label="Failed"
+                value={status.failed ?? 0}
+                valueClassName="tabular-nums text-red-400"
+              />
+            </DetailSection>
+          )}
+
+          {resource.resourceType === "HorizontalPodAutoscaler" && (
+            <DetailSection title="Autoscaler">
+              {spec.scaleTargetRef?.name && (
+                <DetailRow
+                  label="Target"
+                  value={`${spec.scaleTargetRef.kind}/${spec.scaleTargetRef.name}`}
+                />
+              )}
+              <DetailRow
+                label="Replicas"
+                value={`${status.currentReplicas ?? 0} / ${status.desiredReplicas ?? 0}`}
+                valueClassName="tabular-nums"
+              />
+              <DetailRow
+                label="Min / Max"
+                value={`${spec.minReplicas ?? 1} / ${spec.maxReplicas ?? "-"}`}
+                valueClassName="tabular-nums"
+              />
+            </DetailSection>
+          )}
+        </>
+      )}
+
+      {hasContainers && status.containerStatuses && (
+        <DetailSection
+          title="Containers"
+          count={status.containerStatuses.length}
+        >
+          <div className="divide-y divide-border/40">
             {status.containerStatuses.map((container, idx) => (
               <div
                 key={idx}
-                className="bg-white/5 p-3 rounded border border-white/10"
+                className="py-2 first:pt-0 last:pb-0"
               >
-                <div className="flex justify-between items-center">
-                  <span className="text-white text-sm">
+                <div className="flex min-w-0 items-center justify-between gap-2">
+                  <span className="min-w-0 truncate text-xs font-medium text-foreground">
                     {container.name}
                   </span>
-                  <span
-                    className={`text-xs px-2 py-1 rounded ${
+                  <Badge
+                    variant="outline"
+                    className={cn(
+                      "shrink-0",
                       container.ready
-                        ? "bg-green-500/20 text-green-400"
-                        : "bg-red-500/20 text-red-400"
-                    }`}
+                        ? "border-emerald-500/30 text-emerald-400"
+                        : "border-red-500/30 text-red-400",
+                    )}
                   >
                     {container.ready ? "Ready" : "Not Ready"}
-                  </span>
+                  </Badge>
                 </div>
-                <div className="text-xs text-white/60 mt-1 truncate">
+                <div className="mt-1 truncate text-[11px] text-muted-foreground">
                   {container.image}
                 </div>
-                <div className="text-xs text-white/50 mt-1 tabular-nums">
+                <div className="mt-1 text-[11px] tabular-nums text-muted-foreground">
                   Restarts: {container.restartCount}
                 </div>
               </div>
             ))}
           </div>
-        </div>
+        </DetailSection>
       )}
 
-      {resource.resourceType === "Service" && spec.ports && (
-        <div className="bg-white/5 rounded-lg p-2 border border-white/10">
-          <h3 className="text-white font-semibold text-[10px] mb-2 uppercase tracking-wide">
-            Ports
-          </h3>
-          <div className="space-y-2">
-            {spec.ports.map((port, idx) => (
-              <div
-                key={idx}
-                className="flex justify-between text-[10px] bg-white/5 p-1 rounded"
+      {labelEntries.length > 0 && (
+        <DetailSection title="Labels" count={labelEntries.length}>
+          <div className="flex flex-wrap gap-1">
+            {labelEntries.map(([key, value]) => (
+              <Badge
+                key={key}
+                variant="secondary"
+                className="max-w-full whitespace-normal break-all font-normal"
               >
-                <span className="text-white/70">
-                  {port.name || `Port ${idx + 1}`}
-                </span>
-                <span className="text-white tabular-nums">
-                  {port.port}
-                  {port.targetPort && ` → ${port.targetPort}`} /{" "}
-                  {port.protocol || "TCP"}
-                </span>
+                {key}: {value as string}
+              </Badge>
+            ))}
+          </div>
+        </DetailSection>
+      )}
+
+      {dataEntries.length > 0 && (
+        <DetailSection title="Data Keys" count={dataEntries.length}>
+          <div className="divide-y divide-border/40">
+            {dataEntries.map(([key, value]) => (
+              <div
+                key={key}
+                className="py-2 text-xs first:pt-0 last:pb-0"
+              >
+                <div className="mb-0.5 truncate font-medium text-foreground">
+                  {key}
+                </div>
+                <div className="max-h-20 overflow-y-auto break-all text-[10px] tabular-nums text-muted-foreground no-scrollbar">
+                  {value as string}
+                </div>
               </div>
             ))}
           </div>
-        </div>
+        </DetailSection>
       )}
-
-      {resource.resourceType === "Deployment" && (
-        <div className="bg-white/5 rounded-lg p-2 border border-white/10">
-          <h3 className="text-white font-semibold text-[10px] mb-2 uppercase tracking-wide">
-            Deployment Info
-          </h3>
-          <div className="space-y-2 text-[10px]">
-            <div className="flex justify-between">
-              <span className="text-white/60">Replicas</span>
-              <span className="text-white tabular-nums">
-                {status.readyReplicas || 0} / {spec.replicas || 0}
-              </span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-white/60">Strategy</span>
-              <span className="text-white">
-                {spec.strategy?.type || "RollingUpdate"}
-              </span>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {resource.resourceType === "CronJob" && (
-        <div className="bg-white/5 rounded-lg p-2 border border-white/10">
-          <h3 className="text-white font-semibold text-[10px] mb-2 uppercase tracking-wide">
-            CronJob Info
-          </h3>
-          <div className="space-y-1 text-[10px]">
-            <div className="flex justify-between">
-              <span className="text-white/60">Schedule</span>
-              <span className="text-white tabular-nums">
-                {spec.schedule || "-"}
-              </span>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {resource.resourceType === "Job" && (
-        <div className="bg-white/5 rounded-lg p-2 border border-white/10">
-          <h3 className="text-white font-semibold text-[10px] mb-2 uppercase tracking-wide">
-            Job Status
-          </h3>
-          <div className="space-y-1 text-[10px]">
-            <div className="flex justify-between">
-              <span className="text-white/60">Active</span>
-              <span className="text-white tabular-nums">{status.active ?? 0}</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-white/60">Succeeded</span>
-              <span className="text-green-400 tabular-nums">
-                {status.succeeded ?? 0}
-              </span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-white/60">Failed</span>
-              <span className="text-red-400 tabular-nums">{status.failed ?? 0}</span>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {resource.resourceType === "HorizontalPodAutoscaler" && (
-        <div className="bg-white/5 rounded-lg p-2 border border-white/10">
-          <h3 className="text-white font-semibold text-[10px] mb-2 uppercase tracking-wide">
-            Autoscaler Info
-          </h3>
-          <div className="space-y-1 text-[10px]">
-            {spec.scaleTargetRef?.name && (
-              <div className="flex justify-between">
-                <span className="text-white/60">Target</span>
-                <span className="text-white">
-                  {spec.scaleTargetRef.kind}/{spec.scaleTargetRef.name}
-                </span>
-              </div>
-            )}
-            <div className="flex justify-between">
-              <span className="text-white/60">Replicas</span>
-              <span className="text-white tabular-nums">
-                {status.currentReplicas ?? 0} / {status.desiredReplicas ?? 0}
-              </span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-white/60">Min / Max</span>
-              <span className="text-white tabular-nums">
-                {spec.minReplicas ?? 1} / {spec.maxReplicas ?? "-"}
-              </span>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ConfigMap Data */}
-      {resource.resourceType === "ConfigMap" &&
-        resource.raw.data &&
-        Object.keys(resource.raw.data).length > 0 && (
-          <div className="bg-white/5 rounded-lg p-2 border border-white/10">
-            <h3 className="text-white font-semibold text-[10px] mb-2 uppercase tracking-wide">
-              Data Keys
-            </h3>
-            <div className="space-y-1">
-              {Object.entries(resource.raw.data).map(([key, value]) => (
-                <div
-                  key={key}
-                  className="text-xs bg-white/5 p-2 rounded border border-white/10"
-                >
-                  <div className="flex items-center justify-between mb-1">
-                    <span className="text-white font-semibold overflow-hidden">
-                      {key}
-                    </span>
-                  </div>
-                  <div className="text-white/60 text-[10px] tabular-nums break-all max-h-20 overflow-y-auto no-scrollbar">
-                    {value as string}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-    </div>
+    </>
   );
 }

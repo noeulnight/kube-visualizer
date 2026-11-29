@@ -10,6 +10,10 @@ import {
 } from "react";
 import * as d3 from "d3";
 import type { D3ZoomEvent, ZoomBehavior } from "d3";
+import { Minus, Plus } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Separator } from "@/components/ui/separator";
 import {
   graphNodeHeight,
   graphNodeWidth,
@@ -43,6 +47,8 @@ interface DragState {
   nodeId: string;
   offsetX: number;
   offsetY: number;
+  startClientX: number;
+  startClientY: number;
   pointerId: number;
   didMove: boolean;
 }
@@ -88,10 +94,10 @@ const healthRingColors: Record<Exclude<NodeHealth, "healthy" | "unknown">, strin
 };
 
 const healthTextColors: Record<NodeHealth, string> = {
-  healthy: "text-green-400",
+  healthy: "text-emerald-400",
   warning: "text-amber-400",
   error: "text-red-400",
-  unknown: "text-white/50",
+  unknown: "text-muted-foreground",
 };
 
 export default function D3GraphCanvas({
@@ -218,10 +224,15 @@ export default function D3GraphCanvas({
 
   const handleNodePointerDown = useCallback(
     (node: GraphNode, event: ReactPointerEvent<SVGElement | HTMLElement>) => {
-      if (event.button !== 0) return;
+      if (!event.isPrimary) return;
+      if (event.pointerType === "mouse" && event.button !== 0) return;
 
       const point = getGraphPoint(event);
       if (!point) return;
+
+      if (event.pointerType !== "mouse") {
+        setHoveredNode(null);
+      }
 
       event.stopPropagation();
       event.currentTarget.setPointerCapture(event.pointerId);
@@ -234,16 +245,11 @@ export default function D3GraphCanvas({
         nodeId: node.id,
         offsetX: point.x - center.x,
         offsetY: point.y - center.y,
+        startClientX: event.clientX,
+        startClientY: event.clientY,
         pointerId: event.pointerId,
         didMove: false,
       };
-
-      const simNode = simNodeByIdRef.current.get(node.id);
-      if (simNode && simulationRef.current) {
-        simNode.fx = center.x;
-        simNode.fy = center.y;
-        simulationRef.current.alphaTarget(0.3).restart();
-      }
     },
     [getGraphPoint],
   );
@@ -253,6 +259,19 @@ export default function D3GraphCanvas({
       const dragState = dragStateRef.current;
       if (!dragState || dragState.pointerId !== event.pointerId) return;
 
+      if (!dragState.didMove) {
+        if (
+          Math.hypot(
+            event.clientX - dragState.startClientX,
+            event.clientY - dragState.startClientY,
+          ) < 6
+        ) {
+          return;
+        }
+        dragState.didMove = true;
+        simulationRef.current?.alphaTarget(0.3).restart();
+      }
+
       const point = getGraphPoint(event);
       if (!point) return;
 
@@ -261,7 +280,6 @@ export default function D3GraphCanvas({
         x: point.x - dragState.offsetX,
         y: point.y - dragState.offsetY,
       };
-      dragState.didMove = true;
       positionsRef.current.set(dragState.nodeId, nextCenter);
 
       const simNode = simNodeByIdRef.current.get(dragState.nodeId);
@@ -291,21 +309,45 @@ export default function D3GraphCanvas({
       if (!dragState || dragState.pointerId !== event.pointerId) return;
 
       event.stopPropagation();
-      event.currentTarget.releasePointerCapture(event.pointerId);
+      if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+        event.currentTarget.releasePointerCapture(event.pointerId);
+      }
       dragStateRef.current = null;
 
-      const simNode = simNodeByIdRef.current.get(dragState.nodeId);
-      if (simNode && simulationRef.current) {
-        simNode.fx = null;
-        simNode.fy = null;
-        simulationRef.current.alphaTarget(0);
-      }
-
-      if (!dragState.didMove) {
+      if (dragState.didMove) {
+        const simNode = simNodeByIdRef.current.get(dragState.nodeId);
+        if (simNode && simulationRef.current) {
+          simNode.fx = null;
+          simNode.fy = null;
+          simulationRef.current.alphaTarget(0);
+        }
+      } else {
         onNodeClick(dragState.nodeId);
       }
     },
     [onNodeClick],
+  );
+
+  const handleNodePointerCancel = useCallback(
+    (event: ReactPointerEvent<SVGElement | HTMLElement>) => {
+      const dragState = dragStateRef.current;
+      if (!dragState || dragState.pointerId !== event.pointerId) return;
+
+      if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+        event.currentTarget.releasePointerCapture(event.pointerId);
+      }
+      dragStateRef.current = null;
+
+      if (dragState.didMove) {
+        const simNode = simNodeByIdRef.current.get(dragState.nodeId);
+        if (simNode && simulationRef.current) {
+          simNode.fx = null;
+          simNode.fy = null;
+          simulationRef.current.alphaTarget(0);
+        }
+      }
+    },
+    [],
   );
 
   const fitView = useCallback((duration = 450) => {
@@ -359,6 +401,12 @@ export default function D3GraphCanvas({
       .zoom<SVGSVGElement, unknown>()
       .scaleExtent([0.12, 3])
       .filter((event) => {
+        if (
+          event.type === "touchstart" &&
+          (event as TouchEvent).touches?.length >= 2
+        ) {
+          return true;
+        }
         const target = event.target as Element | null;
         if (!target?.closest("[data-node-drag-handle]")) return true;
         return event.type === "wheel";
@@ -514,8 +562,9 @@ export default function D3GraphCanvas({
     const width = svg.clientWidth;
     const height = svg.clientHeight;
     const scale = 1.3;
+    const targetY = width < 768 ? height * 0.25 : height / 2;
     const transform = d3.zoomIdentity
-      .translate(width / 2 - center.x * scale, height / 2 - center.y * scale)
+      .translate(width / 2 - center.x * scale, targetY - center.y * scale)
       .scale(scale);
 
     d3.select(svg)
@@ -525,11 +574,15 @@ export default function D3GraphCanvas({
   }, [focusRequest]);
 
   return (
-    <div className="relative h-full w-full bg-black">
+    <div className="relative h-full w-full bg-background">
       <svg
         ref={svgRef}
-        className="h-full w-full cursor-grab active:cursor-grabbing"
+        className="h-full w-full touch-none select-none cursor-grab active:cursor-grabbing"
         onPointerDown={(event) => {
+          if (!event.isPrimary) {
+            bgPointerDownRef.current = null;
+            return;
+          }
           const target = event.target as Element | null;
           if (target?.closest("[data-node-drag-handle]")) {
             bgPointerDownRef.current = null;
@@ -538,6 +591,10 @@ export default function D3GraphCanvas({
           bgPointerDownRef.current = { x: event.clientX, y: event.clientY };
         }}
         onPointerUp={(event) => {
+          if (!event.isPrimary) {
+            bgPointerDownRef.current = null;
+            return;
+          }
           const start = bgPointerDownRef.current;
           bgPointerDownRef.current = null;
           if (!start) return;
@@ -630,13 +687,15 @@ export default function D3GraphCanvas({
                   onPointerDown={(event) => handleNodePointerDown(node, event)}
                   onPointerMove={handleNodePointerMove}
                   onPointerUp={handleNodePointerUp}
-                  onPointerEnter={(event) =>
+                  onPointerCancel={handleNodePointerCancel}
+                  onPointerEnter={(event) => {
+                    if (event.pointerType !== "mouse") return;
                     setHoveredNode({
                       id: node.id,
                       x: event.clientX,
                       y: event.clientY,
-                    })
-                  }
+                    });
+                  }}
                   onPointerLeave={() => setHoveredNode(null)}
                   onKeyDown={(event: ReactKeyboardEvent<SVGGElement>) => {
                     if (event.key === "Enter" || event.key === " ") {
@@ -647,6 +706,11 @@ export default function D3GraphCanvas({
                   className="cursor-move outline-none"
                   data-node-drag-handle="true"
                 >
+                  <circle
+                    r={radius + 6}
+                    fill="transparent"
+                    stroke="none"
+                  />
                   {ringColor && (
                     <circle
                       r={radius + 2.5}
@@ -695,12 +759,12 @@ export default function D3GraphCanvas({
         </g>
       </svg>
       {hoveredGraphNode && hoveredNode && (
-        <div
-          className="pointer-events-none fixed z-50 min-w-48 max-w-80 rounded border border-white/10 bg-black/90 px-3 py-2 text-xs text-white shadow-2xl backdrop-blur-md"
+        <Card
+          className="pointer-events-none fixed z-50 min-w-48 max-w-[min(20rem,calc(100vw-24px))] bg-popover/95 px-3 py-2 text-xs text-popover-foreground shadow-md backdrop-blur-md"
           style={{
             left: Math.max(
               12,
-              Math.min(hoveredNode.x + 14, window.innerWidth - 280),
+              Math.min(hoveredNode.x + 14, window.innerWidth - 336),
             ),
             top: Math.max(
               12,
@@ -708,52 +772,57 @@ export default function D3GraphCanvas({
             ),
           }}
         >
-          <div className="mb-1 flex items-center gap-2">
+          <div className="mb-1.5 flex min-w-0 items-center gap-2">
             <img
               src={`/k8s/${hoveredGraphNode.data.icon}`}
               alt=""
-              className="h-4 w-4"
+              className="h-4 w-4 shrink-0"
             />
-            <span className="font-semibold">{hoveredGraphNode.data.label}</span>
+            <span className="min-w-0 truncate font-semibold text-foreground">
+              {hoveredGraphNode.data.label}
+            </span>
           </div>
-          <div className="space-y-0.5 text-[11px] text-white/60">
-            <div>
-              <span className="text-white/40">Type</span>{" "}
-              <span className="text-white/80">
+          <div className="space-y-0.5 text-[11px]">
+            <div className="flex min-w-0 justify-between gap-4">
+              <span className="shrink-0 text-muted-foreground">Type</span>
+              <span className="min-w-0 truncate text-right text-foreground">
                 {hoveredGraphNode.type}
               </span>
             </div>
             {hoveredNamespace !== undefined && hoveredNamespace !== "" && (
-              <div>
-                <span className="text-white/40">Namespace</span>{" "}
-                <span className="text-white/80">
+              <div className="flex min-w-0 justify-between gap-4">
+                <span className="shrink-0 text-muted-foreground">Namespace</span>
+                <span className="min-w-0 truncate text-right text-foreground">
                   {hoveredNamespace}
                 </span>
               </div>
             )}
             {hoveredGraphNode.data.health !== "unknown" && (
-              <div>
-                <span className="text-white/40">Health</span>{" "}
+              <div className="flex min-w-0 justify-between gap-4">
+                <span className="shrink-0 text-muted-foreground">Health</span>
                 <span
-                  className={`font-semibold ${healthTextColors[hoveredGraphNode.data.health]}`}
+                  className={`min-w-0 truncate text-right font-semibold ${healthTextColors[hoveredGraphNode.data.health]}`}
                 >
                   {hoveredGraphNode.data.health}
                 </span>
               </div>
             )}
-            <div>
-              <span className="text-white/40">Edges</span>{" "}
-              <span className="tabular-nums text-white/80">{hoveredEdgeCount}</span>
+            <div className="flex min-w-0 justify-between gap-4">
+              <span className="shrink-0 text-muted-foreground">Edges</span>
+              <span className="shrink-0 tabular-nums text-foreground">
+                {hoveredEdgeCount}
+              </span>
             </div>
-            <div className="truncate text-white/45">
+            <div className="truncate pt-0.5 text-[10px] text-muted-foreground">
               {hoveredGraphNode.id}
             </div>
           </div>
-        </div>
+        </Card>
       )}
-      <div className="absolute bottom-16 left-3 flex overflow-hidden rounded border border-white/10 bg-white/5 shadow-xl backdrop-blur-md sm:bottom-4 sm:left-4">
-        <button
-          type="button"
+      <div className="mb-[env(safe-area-inset-bottom)] absolute bottom-3 left-3 flex items-center overflow-hidden rounded-lg border border-border bg-card/90 shadow-sm backdrop-blur-md md:bottom-4 md:left-4">
+        <Button
+          variant="ghost"
+          size="icon"
           onClick={() => {
             const svg = svgRef.current;
             if (!svg || !zoomRef.current) return;
@@ -762,13 +831,15 @@ export default function D3GraphCanvas({
               .duration(180)
               .call(zoomRef.current.scaleBy, 1.2);
           }}
-          className="h-8 w-8 border-r border-white/10 text-white/80 hover:bg-white/10"
+          className="h-10 w-10 rounded-none text-muted-foreground hover:text-foreground md:h-8 md:w-8"
           aria-label="Zoom in"
         >
-          +
-        </button>
-        <button
-          type="button"
+          <Plus className="h-3.5 w-3.5" />
+        </Button>
+        <Separator orientation="vertical" className="h-5 md:h-4" />
+        <Button
+          variant="ghost"
+          size="icon"
           onClick={() => {
             const svg = svgRef.current;
             if (!svg || !zoomRef.current) return;
@@ -777,18 +848,20 @@ export default function D3GraphCanvas({
               .duration(180)
               .call(zoomRef.current.scaleBy, 0.8);
           }}
-          className="h-8 w-8 border-r border-white/10 text-white/80 hover:bg-white/10"
+          className="h-10 w-10 rounded-none text-muted-foreground hover:text-foreground md:h-8 md:w-8"
           aria-label="Zoom out"
         >
-          -
-        </button>
-        <button
-          type="button"
+          <Minus className="h-3.5 w-3.5" />
+        </Button>
+        <Separator orientation="vertical" className="h-5 md:h-4" />
+        <Button
+          variant="ghost"
+          size="sm"
           onClick={() => fitView(250)}
-          className="h-8 px-3 text-xs font-semibold text-white/80 hover:bg-white/10"
+          className="h-10 rounded-none px-3.5 text-xs font-semibold text-muted-foreground hover:text-foreground md:h-8 md:px-3"
         >
           Fit
-        </button>
+        </Button>
       </div>
     </div>
   );

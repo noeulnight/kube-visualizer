@@ -1,15 +1,25 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import type { GraphNode } from "../types/graph";
+import { Search, X } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import { cn } from "@/lib/utils";
+import type { GraphNode } from "@/types/graph";
 import ResourceIcon from "./ResourceIcon";
 
 interface ResourceSearchProps {
   nodes: GraphNode[];
   onSelectNode: (nodeId: string) => void;
+  onAfterSelect?: () => void;
+  className?: string;
 }
 
 export default function ResourceSearch({
   nodes,
   onSelectNode,
+  onAfterSelect,
+  className,
 }: ResourceSearchProps) {
   const [filterValue, setFilterValue] = useState<string>("");
   const [activeIndex, setActiveIndex] = useState<number>(0);
@@ -64,6 +74,7 @@ export default function ResourceSearch({
     const node = nodes.find((n) => n.id === nodeId);
     if (node) {
       onSelectNode(nodeId);
+      onAfterSelect?.();
       setFilterValue("");
       setActiveIndex(0);
     }
@@ -97,25 +108,14 @@ export default function ResourceSearch({
   };
 
   return (
-    <div className="flex w-full flex-col gap-2 sm:w-96">
-      <div className="bg-white/5 backdrop-blur-md p-2 rounded-lg border border-white/10 shadow-xl flex items-center gap-2">
-        <svg
-          xmlns="http://www.w3.org/2000/svg"
-          className="h-4 w-4 text-white/50"
-          viewBox="0 0 20 20"
-          fill="currentColor"
-        >
-          <path
-            fillRule="evenodd"
-            d="M8 4a4 4 0 100 8 4 4 0 000-8zM2 8a6 6 0 1110.89 3.476l4.817 4.817a1 1 0 01-1.414 1.414l-4.816-4.816A6 6 0 012 8z"
-            clipRule="evenodd"
-          />
-        </svg>
-        <input
+    <div className={cn("relative w-full", className)}>
+      <div className="relative flex items-center">
+        <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-muted-foreground" />
+        <Input
           ref={inputRef}
           type="text"
-          className="bg-transparent border-none outline-none text-white text-xs flex-1"
-          placeholder="Search resources... (press /)"
+          className="h-10 pl-8 pr-9 md:h-8 md:pr-8"
+          placeholder="Search resources..."
           value={filterValue}
           onChange={(e) => {
             setFilterValue(e.target.value);
@@ -123,73 +123,69 @@ export default function ResourceSearch({
           }}
           onKeyDown={handleKeyDown}
         />
-        {filterValue && (
-          <button
-            type="button"
+        {filterValue ? (
+          <Button
+            variant="ghost"
+            size="icon"
             onClick={() => {
               setFilterValue("");
               setActiveIndex(0);
             }}
-            className="text-white/30 hover:text-white/70 transition-colors"
+            className="absolute right-0.5 h-9 w-9 text-muted-foreground md:h-7 md:w-7"
             aria-label="Clear search"
           >
-            <svg
-              className="w-3 h-3"
-              fill="none"
-              stroke="currentColor"
-              viewBox="0 0 24 24"
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth={2}
-                d="M6 18L18 6M6 6l12 12"
-              />
-            </svg>
-          </button>
+            <X className="h-3.5 w-3.5" />
+          </Button>
+        ) : (
+          <kbd className="pointer-events-none absolute right-2 hidden rounded border border-border bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground sm:inline-flex">
+            /
+          </kbd>
         )}
       </div>
 
       {resultNodes.length > 0 && (
-        <div className="flex max-h-[42vh] w-full flex-col overflow-hidden rounded-lg border border-white/10 bg-white/5 shadow-xl backdrop-blur-md sm:max-h-[85vh] sm:w-96">
-          <div className="overflow-y-auto no-scrollbar">
-            {resultNodes.map((node, index) => {
-              const resourceType = node.id.split(":")[0] || "Pod";
-              const label = node.data.label || node.id;
-              const isActive = index === clampedActiveIndex;
+        <Card className="absolute left-0 right-0 top-full z-40 mt-1.5 overflow-hidden bg-popover/95 text-popover-foreground shadow-md backdrop-blur-xl">
+          <ScrollArea className="max-h-[50dvh]">
+            <div className="p-1">
+              {resultNodes.map((node, index) => {
+                const resourceType = node.id.split(":")[0] || "Pod";
+                const label = node.data.label || node.id;
+                const isActive = index === clampedActiveIndex;
 
-              return (
-                <button
-                  key={node.id}
-                  type="button"
-                  onClick={() => handleSelect(node.id)}
-                  onMouseEnter={() => setActiveIndex(index)}
-                  className={`w-full flex items-center gap-3 p-2 transition-colors text-left group border-b border-white/[0.02] ${
-                    isActive ? "bg-white/15" : "hover:bg-white/10"
-                  }`}
-                >
-                  <ResourceIcon
-                    resourceType={resourceType}
-                    className="w-5 h-5 flex-shrink-0"
-                  />
-                  <div className="flex-1 min-w-0">
-                    <div className="text-xs text-white font-medium truncate group-hover:text-blue-400">
-                      {label}
+                return (
+                  <Button
+                    key={node.id}
+                    variant="ghost"
+                    onClick={() => handleSelect(node.id)}
+                    onMouseEnter={() => setActiveIndex(index)}
+                    className={cn(
+                      "h-auto w-full min-w-0 justify-start gap-2.5 overflow-hidden rounded-md px-2 py-2 text-left",
+                      isActive && "bg-accent text-accent-foreground",
+                    )}
+                  >
+                    <ResourceIcon
+                      resourceType={resourceType}
+                      className="h-5 w-5 flex-shrink-0"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-xs font-medium text-foreground">
+                        {label}
+                      </div>
+                      <div className="truncate text-[10px] font-normal text-muted-foreground">
+                        {node.id}
+                      </div>
                     </div>
-                    <div className="text-[10px] text-white/40 truncate">
-                      {node.id}
-                    </div>
-                  </div>
-                </button>
-              );
-            })}
-            {filteredNodes.length > 15 && (
-              <div className="p-2 text-center text-[10px] text-white/30 italic border-t border-white/5">
-                Showing top 15 of {filteredNodes.length} results
-              </div>
-            )}
-          </div>
-        </div>
+                  </Button>
+                );
+              })}
+              {filteredNodes.length > 15 && (
+                <div className="p-2 text-center text-[10px] text-muted-foreground">
+                  Showing top 15 of {filteredNodes.length} results
+                </div>
+              )}
+            </div>
+          </ScrollArea>
+        </Card>
       )}
     </div>
   );

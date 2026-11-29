@@ -1,6 +1,18 @@
 import { useMemo, useState, type ReactNode } from "react";
-import { edgeTypeColors, type GraphEdge, type GraphNode } from "../types/graph";
-import { typeMapping } from "../types/resources";
+import { ChevronRight, Search, X } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible";
+import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { edgeTypeColors, type GraphEdge, type GraphNode } from "@/types/graph";
+import { typeMapping } from "@/types/resources";
 import ResourceIcon from "./ResourceIcon";
 
 export type ViewPreset = "workloads" | "network" | "config" | "all";
@@ -28,89 +40,13 @@ interface ResourceTypeFilterProps {
   setIssuesOnly: (value: boolean) => void;
   hideZeroReplicaSets: boolean;
   setHideZeroReplicaSets: (value: boolean) => void;
-  className?: string;
-}
-
-function FilterCheckbox({
-  checked,
-  onChange,
-}: {
-  checked: boolean;
-  onChange: (checked: boolean) => void;
-}) {
-  return (
-    <span className="relative flex h-3.5 w-3.5 flex-shrink-0 items-center justify-center">
-      <input
-        type="checkbox"
-        checked={checked}
-        onChange={(e) => onChange(e.target.checked)}
-        className="peer sr-only"
-      />
-      <span
-        aria-hidden="true"
-        className={`flex h-3.5 w-3.5 items-center justify-center rounded-[4px] border transition-colors ${
-          checked
-            ? "border-blue-400/70 bg-blue-500/85 text-white"
-            : "border-white/20 bg-white/[0.04] text-transparent group-hover:border-white/35"
-        }`}
-      >
-        <svg
-          className="h-2.5 w-2.5"
-          viewBox="0 0 12 12"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth={2}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        >
-          <path d="M2.5 6.5L5 9L9.5 3.5" />
-        </svg>
-      </span>
-    </span>
-  );
-}
-
-function FilterSwitch({
-  checked,
-  onChange,
-  accent = "blue",
-}: {
-  checked: boolean;
-  onChange: (checked: boolean) => void;
-  accent?: "blue" | "amber";
-}) {
-  const activeTrack =
-    accent === "amber" ? "bg-amber-500/80" : "bg-blue-500/80";
-
-  return (
-    <span className="relative inline-flex h-4 w-7 flex-shrink-0 items-center">
-      <input
-        type="checkbox"
-        checked={checked}
-        onChange={(e) => onChange(e.target.checked)}
-        className="peer sr-only"
-      />
-      <span
-        aria-hidden="true"
-        className={`h-4 w-7 rounded-full border border-white/10 transition-colors ${
-          checked ? activeTrack : "bg-white/10"
-        }`}
-      />
-      <span
-        aria-hidden="true"
-        className={`pointer-events-none absolute left-0.5 h-3 w-3 rounded-full bg-white shadow-sm transition-transform ${
-          checked ? "translate-x-3" : "translate-x-0"
-        }`}
-      />
-    </span>
-  );
 }
 
 function FilterSection({
   title,
   badge,
   isOpen,
-  onToggle,
+  onOpenChange,
   onSelectAll,
   onSelectNone,
   children,
@@ -118,64 +54,63 @@ function FilterSection({
   title: string;
   badge?: string;
   isOpen: boolean;
-  onToggle: () => void;
+  onOpenChange: (open: boolean) => void;
   onSelectAll: () => void;
   onSelectNone: () => void;
   children: ReactNode;
 }) {
   return (
-    <div className="border-t border-white/[0.07] pt-2.5">
-      <div className="flex items-center justify-between mb-1.5">
-        <button
-          type="button"
-          onClick={onToggle}
-          className="flex items-center gap-1.5 text-left text-white/75 hover:text-white transition-colors"
-        >
-          <svg
-            className={`h-3 w-3 text-white/45 transition-transform ${
-              isOpen ? "rotate-90" : "rotate-0"
-            }`}
-            viewBox="0 0 12 12"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth={1.75}
-            strokeLinecap="round"
-            strokeLinejoin="round"
+    <Collapsible
+      open={isOpen}
+      onOpenChange={onOpenChange}
+      className="space-y-2 rounded-lg bg-background/45 p-2"
+    >
+      <div className="flex min-w-0 items-center justify-between gap-1">
+        <CollapsibleTrigger asChild>
+          <Button
+            variant="ghost"
+            size="xs"
+            className="h-6 min-w-0 justify-start gap-1 px-1 text-muted-foreground hover:bg-transparent hover:text-foreground"
           >
-            <path d="M4.5 2.5L8 6L4.5 9.5" />
-          </svg>
-          <span className="text-[10px] font-semibold uppercase tracking-wider">
-            {title}
-          </span>
-          {badge && (
-            <span className="rounded bg-white/[0.06] px-1.5 py-0.5 text-[9px] tabular-nums text-white/55">
-              {badge}
+            <ChevronRight
+              className={`h-3 w-3 shrink-0 transition-transform ${
+                isOpen ? "rotate-90" : "rotate-0"
+              }`}
+            />
+            <span className="truncate text-[10px] font-semibold uppercase tracking-wide">
+              {title}
             </span>
-          )}
-        </button>
-        <div
-          className="flex items-center gap-1.5 text-[10px]"
-          onClick={(e) => e.stopPropagation()}
-        >
-          <button
-            type="button"
+            {badge && (
+              <Badge
+                variant="secondary"
+                className="shrink-0 px-1 py-0 text-[10px] tabular-nums text-muted-foreground"
+              >
+                {badge}
+              </Badge>
+            )}
+          </Button>
+        </CollapsibleTrigger>
+        <div className="flex shrink-0 items-center gap-0.5">
+          <Button
+            variant="ghost"
+            size="xs"
             onClick={onSelectAll}
-            className="text-blue-300/90 hover:text-blue-200 transition-colors"
+            className="h-5 px-1 text-[10px] text-foreground/80 hover:text-foreground"
           >
             All
-          </button>
-          <span className="text-white/20">/</span>
-          <button
-            type="button"
+          </Button>
+          <Button
+            variant="ghost"
+            size="xs"
             onClick={onSelectNone}
-            className="text-white/50 hover:text-white/85 transition-colors"
+            className="h-5 px-1 text-[10px] text-muted-foreground hover:text-foreground"
           >
             None
-          </button>
+          </Button>
         </div>
       </div>
-      {isOpen && children}
-    </div>
+      <CollapsibleContent className="space-y-1.5">{children}</CollapsibleContent>
+    </Collapsible>
   );
 }
 
@@ -195,7 +130,6 @@ export default function ResourceTypeFilter({
   setIssuesOnly,
   hideZeroReplicaSets,
   setHideZeroReplicaSets,
-  className = "",
 }: ResourceTypeFilterProps) {
   const [namespaceQuery, setNamespaceQuery] = useState("");
   const [openSections, setOpenSections] = useState({
@@ -203,10 +137,6 @@ export default function ResourceTypeFilter({
     resources: true,
     edges: true,
   });
-
-  const toggleSection = (key: keyof typeof openSections) => {
-    setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
-  };
 
   const resourceCounts = useMemo(() => {
     const counts = new Map<string, number>();
@@ -274,227 +204,183 @@ export default function ResourceTypeFilter({
     setHiddenNamespaces(newSet);
   };
 
-  const handleReset = () => {
-    onSelectPreset("workloads");
-    setHiddenNamespaces(new Set());
-    setHiddenEdgeTypes(new Set());
-    setIssuesOnly(false);
-    setHideZeroReplicaSets(true);
-    setNamespaceQuery("");
-  };
-
-  const isModified =
-    activePreset !== "workloads" ||
-    hiddenNamespaces.size > 0 ||
-    hiddenEdgeTypes.size > 0 ||
-    issuesOnly ||
-    !hideZeroReplicaSets;
-
   return (
-    <div
-      className={`flex max-h-[72vh] w-72 select-none flex-col overflow-hidden rounded-xl border border-white/10 bg-zinc-950/80 p-3.5 shadow-2xl backdrop-blur-xl ${className}`}
-    >
-      {/* Header */}
-      <div className="mb-3 flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <svg
-            className="h-3.5 w-3.5 text-white/65"
-            viewBox="0 0 16 16"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth={1.5}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          >
-            <path d="M2 3.5h12L9.5 8.5v4l-3 1.5v-5.5L2 3.5z" />
-          </svg>
-          <h3 className="text-xs font-semibold tracking-wide text-white">
-            Filter
-          </h3>
-        </div>
-        {isModified && (
-          <button
-            type="button"
-            onClick={handleReset}
-            className="rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[10px] font-medium text-white/70 transition-colors hover:bg-white/10 hover:text-white"
-          >
-            Reset
-          </button>
-        )}
-      </div>
+    <div className="flex select-none flex-col gap-2.5 pb-3">
+      {/* Presets + Quick Switches */}
+      <div className="space-y-2">
+        <Tabs
+          value={activePreset ?? ""}
+          onValueChange={(value) => onSelectPreset(value as ViewPreset)}
+        >
+          <TabsList className="w-full">
+            {PRESET_LABELS.map((preset) => (
+              <TabsTrigger key={preset.id} value={preset.id}>
+                {preset.label}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        </Tabs>
 
-      {/* Segmented Presets + Quick Switches */}
-      <div className="mb-3 space-y-2.5">
-        <div className="flex rounded-lg border border-white/10 bg-white/[0.04] p-0.5">
-          {PRESET_LABELS.map((preset) => (
-            <button
-              key={preset.id}
-              type="button"
-              onClick={() => onSelectPreset(preset.id)}
-              className={`flex-1 whitespace-nowrap rounded-md px-2 py-1 text-[11px] font-medium transition-all ${
-                activePreset === preset.id
-                  ? "bg-white/15 text-white shadow-sm"
-                  : "text-white/55 hover:text-white/90"
-              }`}
-            >
-              {preset.label}
-            </button>
-          ))}
-        </div>
-
-        <div className="space-y-1">
-          <label className="flex cursor-pointer items-center justify-between rounded-md px-1.5 py-1 text-xs text-white/85 transition-colors hover:bg-white/[0.06]">
-            <span>Issues only</span>
-            <FilterSwitch
+        <div className="space-y-0.5 rounded-lg bg-background/45 p-1.5">
+          <label className="flex min-w-0 cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-2 text-xs text-sidebar-foreground/90 transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground md:py-1">
+            <span className="truncate">Issues only</span>
+            <Switch
               checked={issuesOnly}
-              onChange={setIssuesOnly}
-              accent="amber"
+              onCheckedChange={setIssuesOnly}
             />
           </label>
-          <label className="flex cursor-pointer items-center justify-between rounded-md px-1.5 py-1 text-xs text-white/85 transition-colors hover:bg-white/[0.06]">
-            <span>Hide 0-replica RS</span>
-            <FilterSwitch
+          <label className="flex min-w-0 cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-2 text-xs text-sidebar-foreground/90 transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground md:py-1">
+            <span className="truncate">Hide 0-replica RS</span>
+            <Switch
               checked={hideZeroReplicaSets}
-              onChange={setHideZeroReplicaSets}
-              accent="blue"
+              onCheckedChange={setHideZeroReplicaSets}
             />
           </label>
         </div>
       </div>
 
-      {/* Scrollable Sections */}
-      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto no-scrollbar pr-0.5">
-        {namespaces.length > 0 && (
-          <FilterSection
-            title="Namespaces"
-            badge={`${namespaces.length - hiddenNamespaces.size}/${namespaces.length}`}
-            isOpen={openSections.namespaces}
-            onToggle={() => toggleSection("namespaces")}
-            onSelectAll={() => setHiddenNamespaces(new Set())}
-            onSelectNone={() => setHiddenNamespaces(new Set(namespaces))}
-          >
-            <div className="relative mb-2">
-              <svg
-                className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-white/35"
-                viewBox="0 0 20 20"
-                fill="currentColor"
-              >
-                <path
-                  fillRule="evenodd"
-                  d="M8 4a4 4 0 100 8 4 4 0 000-8zM2 8a6 6 0 1110.89 3.476l4.817 4.817a1 1 0 01-1.414 1.414l-4.816-4.816A6 6 0 012 8z"
-                  clipRule="evenodd"
-                />
-              </svg>
-              <input
-                type="text"
-                value={namespaceQuery}
-                onChange={(e) => setNamespaceQuery(e.target.value)}
-                placeholder="Filter namespaces..."
-                className="w-full rounded-lg border border-white/10 bg-white/[0.04] py-1 pl-6 pr-6 text-[11px] text-white placeholder-white/30 outline-none transition-colors focus:border-white/25 focus:bg-white/[0.07]"
-              />
-              {namespaceQuery && (
-                <button
-                  type="button"
-                  onClick={() => setNamespaceQuery("")}
-                  aria-label="Clear namespace filter"
-                  className="absolute right-2 top-1/2 -translate-y-1/2 text-white/35 hover:text-white/75"
-                >
-                  ×
-                </button>
-              )}
-            </div>
-            <div className="max-h-36 space-y-0.5 overflow-y-auto no-scrollbar">
-              {filteredNamespaces.map((ns) => (
-                <label
-                  key={ns}
-                  className="group flex cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-xs text-white/90 transition-colors hover:bg-white/[0.06]"
-                >
-                  <FilterCheckbox
-                    checked={!hiddenNamespaces.has(ns)}
-                    onChange={(checked) => toggleNamespace(ns, checked)}
-                  />
-                  <span className="flex-1 truncate text-xs">{ns}</span>
-                  <span className="rounded bg-white/[0.06] px-1.5 py-0.5 text-[10px] tabular-nums text-white/55">
-                    {namespaceCounts.get(ns) || 0}
-                  </span>
-                </label>
-              ))}
-            </div>
-          </FilterSection>
-        )}
-
+      {/* Sections */}
+      {namespaces.length > 0 && (
         <FilterSection
-          title="Resource Types"
-          badge={`${visibleResourceTypes.size}/${Object.keys(typeMapping).length}`}
-          isOpen={openSections.resources}
-          onToggle={() => toggleSection("resources")}
-          onSelectAll={() =>
-            setVisibleResourceTypes(new Set(Object.values(typeMapping)))
+          title="Namespaces"
+          badge={`${namespaces.length - hiddenNamespaces.size}/${namespaces.length}`}
+          isOpen={openSections.namespaces}
+          onOpenChange={(open) =>
+            setOpenSections((prev) => ({ ...prev, namespaces: open }))
           }
-          onSelectNone={() => setVisibleResourceTypes(new Set())}
+          onSelectAll={() => setHiddenNamespaces(new Set())}
+          onSelectNone={() => setHiddenNamespaces(new Set(namespaces))}
         >
-          <div className="space-y-0.5">
-            {Object.keys(typeMapping).map((resourceType) => {
-              const type = typeMapping[resourceType];
-              const count = resourceCounts.get(type) || 0;
-              return (
-                <label
-                  key={resourceType}
-                  className={`group flex cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-xs text-white/90 transition-colors hover:bg-white/[0.06] ${
-                    count === 0 ? "opacity-45" : ""
-                  }`}
-                >
-                  <FilterCheckbox
-                    checked={visibleResourceTypes.has(type)}
-                    onChange={(checked) => toggleType(type, checked)}
-                  />
-                  <ResourceIcon
-                    resourceType={resourceType}
-                    className="h-3.5 w-3.5 flex-shrink-0"
-                  />
-                  <span className="flex-1 truncate">{resourceType}</span>
-                  <span className="rounded bg-white/[0.06] px-1.5 py-0.5 text-[10px] tabular-nums text-white/55">
-                    {count}
-                  </span>
-                </label>
-              );
-            })}
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              value={namespaceQuery}
+              onChange={(e) => setNamespaceQuery(e.target.value)}
+              placeholder="Filter namespaces..."
+              className="h-9 pl-7 pr-8 text-base md:h-7 md:pr-7 md:text-[11px]"
+            />
+            {namespaceQuery && (
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={() => setNamespaceQuery("")}
+                aria-label="Clear namespace filter"
+                className="absolute right-0.5 top-1/2 h-8 w-8 -translate-y-1/2 text-muted-foreground md:h-6 md:w-6"
+              >
+                <X className="h-3 w-3" />
+              </Button>
+            )}
           </div>
-        </FilterSection>
-
-        <FilterSection
-          title="Edge Types"
-          badge={`${edgeTypeCounts.length - hiddenEdgeTypes.size}/${edgeTypeCounts.length}`}
-          isOpen={openSections.edges}
-          onToggle={() => toggleSection("edges")}
-          onSelectAll={() => setHiddenEdgeTypes(new Set())}
-          onSelectNone={() =>
-            setHiddenEdgeTypes(new Set(edgeTypeCounts.map(([type]) => type)))
-          }
-        >
-          <div className="space-y-0.5">
-            {edgeTypeCounts.map(([type, count]) => (
+          <div className="max-h-36 space-y-0.5 overflow-y-auto no-scrollbar">
+            {filteredNamespaces.map((ns) => (
               <label
-                key={type}
-                className="group flex cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-xs text-white/90 transition-colors hover:bg-white/[0.06]"
+                key={ns}
+                className="flex min-w-0 cursor-pointer items-center gap-2 rounded-md px-2 py-2 text-xs text-sidebar-foreground/90 transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground md:py-1"
               >
-                <FilterCheckbox
-                  checked={!hiddenEdgeTypes.has(type)}
-                  onChange={(checked) => toggleEdgeType(type, checked)}
+                <Checkbox
+                  checked={!hiddenNamespaces.has(ns)}
+                  onCheckedChange={(checked) =>
+                    toggleNamespace(ns, checked === true)
+                  }
                 />
-                <span
-                  className="h-[3px] w-3 flex-shrink-0 rounded-full"
-                  style={{ backgroundColor: edgeTypeColors[type] ?? "#999" }}
-                />
-                <span className="flex-1 truncate text-xs">{type}</span>
-                <span className="rounded bg-white/[0.06] px-1.5 py-0.5 text-[10px] tabular-nums text-white/55">
-                  {count}
-                </span>
+                <span className="min-w-0 flex-1 truncate text-xs">{ns}</span>
+                <Badge
+                  variant="secondary"
+                  className="shrink-0 px-1.5 py-0 text-[10px] tabular-nums text-muted-foreground"
+                >
+                  {namespaceCounts.get(ns) || 0}
+                </Badge>
               </label>
             ))}
           </div>
         </FilterSection>
-      </div>
+      )}
+
+      <FilterSection
+        title="Resource Types"
+        badge={`${visibleResourceTypes.size}/${Object.keys(typeMapping).length}`}
+        isOpen={openSections.resources}
+        onOpenChange={(open) =>
+          setOpenSections((prev) => ({ ...prev, resources: open }))
+        }
+        onSelectAll={() =>
+          setVisibleResourceTypes(new Set(Object.values(typeMapping)))
+        }
+        onSelectNone={() => setVisibleResourceTypes(new Set())}
+      >
+        <div className="space-y-0.5">
+          {Object.keys(typeMapping).map((resourceType) => {
+            const type = typeMapping[resourceType];
+            const count = resourceCounts.get(type) || 0;
+            return (
+              <label
+                key={resourceType}
+                className={`flex min-w-0 cursor-pointer items-center gap-2 rounded-md px-2 py-2 text-xs text-sidebar-foreground/90 transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground md:py-1 ${
+                  count === 0 ? "opacity-45" : ""
+                }`}
+              >
+                <Checkbox
+                  checked={visibleResourceTypes.has(type)}
+                  onCheckedChange={(checked) =>
+                    toggleType(type, checked === true)
+                  }
+                />
+                <ResourceIcon
+                  resourceType={resourceType}
+                  className="h-3.5 w-3.5 flex-shrink-0"
+                />
+                <span className="min-w-0 flex-1 truncate">{resourceType}</span>
+                <Badge
+                  variant="secondary"
+                  className="shrink-0 px-1.5 py-0 text-[10px] tabular-nums text-muted-foreground"
+                >
+                  {count}
+                </Badge>
+              </label>
+            );
+          })}
+        </div>
+      </FilterSection>
+
+      <FilterSection
+        title="Edge Types"
+        badge={`${edgeTypeCounts.length - hiddenEdgeTypes.size}/${edgeTypeCounts.length}`}
+        isOpen={openSections.edges}
+        onOpenChange={(open) =>
+          setOpenSections((prev) => ({ ...prev, edges: open }))
+        }
+        onSelectAll={() => setHiddenEdgeTypes(new Set())}
+        onSelectNone={() =>
+          setHiddenEdgeTypes(new Set(edgeTypeCounts.map(([type]) => type)))
+        }
+      >
+        <div className="space-y-0.5">
+          {edgeTypeCounts.map(([type, count]) => (
+            <label
+              key={type}
+              className="flex min-w-0 cursor-pointer items-center gap-2 rounded-md px-2 py-2 text-xs text-sidebar-foreground/90 transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground md:py-1"
+            >
+              <Checkbox
+                checked={!hiddenEdgeTypes.has(type)}
+                onCheckedChange={(checked) =>
+                  toggleEdgeType(type, checked === true)
+                }
+              />
+              <span
+                className="h-[3px] w-3 flex-shrink-0 rounded-full"
+                style={{ backgroundColor: edgeTypeColors[type] ?? "#999" }}
+              />
+              <span className="min-w-0 flex-1 truncate text-xs">{type}</span>
+              <Badge
+                variant="secondary"
+                className="shrink-0 px-1.5 py-0 text-[10px] tabular-nums text-muted-foreground"
+              >
+                {count}
+              </Badge>
+            </label>
+          ))}
+        </div>
+      </FilterSection>
     </div>
   );
 }
