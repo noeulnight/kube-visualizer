@@ -32,7 +32,11 @@ RUN pnpm install --prod --filter backend...
 # Copy built files from builder
 COPY --from=builder /app/apps/backend/dist ./apps/backend/dist
 
+ENV NODE_ENV=production
+RUN chown -R node:node /app
+
 WORKDIR /app/apps/backend
+USER node
 EXPOSE 3000
 
 CMD ["node", "dist/index.js"]

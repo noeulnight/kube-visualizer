@@ -3,8 +3,12 @@ replicaCount: 1
 backend:
   image:
     repository: ghcr.io/noeulnight/kube-visualizer-backend
-    pullPolicy: Always
+    pullPolicy: IfNotPresent
+    # Pin an immutable SHA tag or image digest in production deployments.
     tag: "latest"
+    digest: ""
+  corsOrigin: ""
+  maxSseClients: 50
   service:
     type: ClusterIP
     port: 3000
@@ -19,8 +23,10 @@ backend:
 visualizer:
   image:
     repository: ghcr.io/noeulnight/kube-visualizer-frontend
-    pullPolicy: Always
+    pullPolicy: IfNotPresent
+    # Pin an immutable SHA tag or image digest in production deployments.
     tag: "latest"
+    digest: ""
   service:
     type: ClusterIP
     port: 80
@@ -31,6 +37,9 @@ visualizer:
     requests:
       cpu: 50m
       memory: 64Mi
+
+rbac:
+  includeSecrets: true
 
 ingress:
   enabled: false

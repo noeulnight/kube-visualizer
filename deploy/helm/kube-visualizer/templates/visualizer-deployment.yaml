@@ -17,13 +17,51 @@ spec:
         {{- include "kube-visualizer.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: visualizer
     spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        runAsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: visualizer
+          {{- if .Values.visualizer.image.digest }}
+          image: "{{ .Values.visualizer.image.repository }}@{{ .Values.visualizer.image.digest }}"
+          {{- else }}
           image: "{{ .Values.visualizer.image.repository }}:{{ .Values.visualizer.image.tag }}"
+          {{- end }}
           imagePullPolicy: {{ .Values.visualizer.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
           ports:
             - name: http
-              containerPort: 80
+              containerPort: 8080
               protocol: TCP
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 15
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: nginx-cache
+              mountPath: /var/cache/nginx
           resources:
             {{- toYaml .Values.visualizer.resources | nindent 12 }}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: nginx-cache
+          emptyDir: {}
