@@ -16,6 +16,9 @@ export enum ResourceType {
   EndpointSlice = "EndpointSlice",
   DaemonSet = "DaemonSet",
   StatefulSet = "StatefulSet",
+  CronJob = "CronJob",
+  Job = "Job",
+  HorizontalPodAutoscaler = "HorizontalPodAutoscaler",
 }
 
 export enum ResourceEventType {
@@ -39,7 +42,10 @@ export type Resources =
   | k8s.V1ServiceAccount
   | k8s.V1EndpointSlice
   | k8s.V1DaemonSet
-  | k8s.V1StatefulSet;
+  | k8s.V1StatefulSet
+  | k8s.V1CronJob
+  | k8s.V1Job
+  | k8s.V2HorizontalPodAutoscaler;
 
 export type ResourceData =
   | {
@@ -101,6 +107,18 @@ export type ResourceData =
   | {
       resourceType: ResourceType.StatefulSet;
       raw: k8s.V1StatefulSet;
+    }
+  | {
+      resourceType: ResourceType.CronJob;
+      raw: k8s.V1CronJob;
+    }
+  | {
+      resourceType: ResourceType.Job;
+      raw: k8s.V1Job;
+    }
+  | {
+      resourceType: ResourceType.HorizontalPodAutoscaler;
+      raw: k8s.V2HorizontalPodAutoscaler;
     };
 
 export interface Edge {
@@ -109,11 +127,15 @@ export interface Edge {
   type: string;
 }
 
+export type NodeHealth = "healthy" | "warning" | "error" | "unknown";
+
 export interface NodeMetadata {
   id: string;
   name: string;
   namespace: string | undefined;
   resourceType: ResourceType;
+  health: NodeHealth;
+  scaledToZero?: boolean;
 }
 
 export interface Delta {
@@ -124,4 +146,75 @@ export interface Delta {
 
   addedEdges: Edge[];
   removedEdges: Edge[];
+  isSnapshot?: boolean;
+}
+
+export interface PublicResourceMetadata {
+  name?: string;
+  namespace?: string;
+  creationTimestamp?: string;
+  uid?: string;
+  labels?: Record<string, string>;
+}
+
+export interface PublicCondition {
+  type?: string;
+  status?: string;
+}
+
+export interface PublicContainerStatus {
+  name?: string;
+  ready?: boolean;
+  image?: string;
+  restartCount?: number;
+}
+
+export interface PublicResourceStatus {
+  phase?: string;
+  availableReplicas?: number;
+  fullyLabeledReplicas?: number;
+  observedGeneration?: number;
+  readyReplicas?: number;
+  replicas?: number;
+  active?: number;
+  succeeded?: number;
+  failed?: number;
+  currentReplicas?: number;
+  desiredReplicas?: number;
+  conditions?: PublicCondition[];
+  containerStatuses?: PublicContainerStatus[];
+}
+
+export interface PublicServicePort {
+  name?: string;
+  port?: number;
+  targetPort?: string | number;
+  protocol?: string;
+}
+
+export interface PublicResourceSpec {
+  ports?: PublicServicePort[];
+  replicas?: number;
+  strategy?: {
+    type?: string;
+  };
+  schedule?: string;
+  minReplicas?: number;
+  maxReplicas?: number;
+  scaleTargetRef?: {
+    kind?: string;
+    name?: string;
+  };
+}
+
+export interface PublicKubernetesResource {
+  metadata?: PublicResourceMetadata;
+  spec?: PublicResourceSpec;
+  status?: PublicResourceStatus;
+  data?: Record<string, string>;
+}
+
+export interface PublicResourceDetail {
+  resourceType: ResourceType;
+  raw: PublicKubernetesResource;
 }

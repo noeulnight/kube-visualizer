@@ -83,9 +83,14 @@ The root `pnpm test` script is currently a placeholder and exits with an error.
 
 ## Backend API
 
-- `GET /events` streams graph deltas as SSE.
-- `GET /api/resources` returns all known resources with full details.
-- `GET /api/resource/:id` returns one resource by encoded graph id, for example `Pod:default/nginx` or `Namespace:/default`.
+- `GET /events` streams graph deltas as SSE (capped by `MAX_SSE_CLIENTS`, default `50`).
+- `GET /api/resource/:id` returns an allowlisted public detail view for one resource by encoded graph id, for example `Pod:default/nginx` or `Namespace:/default` (no Secret payloads, container args/command/env values, annotations, `managedFields`, or internal node/pod IPs).
+
+Backend environment variables:
+
+- `CORS_ORIGIN`: comma-separated allowed CORS origins (defaults to localhost Vite origins in development and disabled in `NODE_ENV=production`).
+- `MAX_SSE_CLIENTS`: maximum concurrent SSE connections on `/events` (default `50`).
+- `WATCH_SECRETS`: set to `false` to disable watching `Secret` resources when running without `secrets` RBAC permissions.
 
 The backend suppresses empty graph deltas and sends heartbeat comments periodically to keep the SSE connection alive.
 

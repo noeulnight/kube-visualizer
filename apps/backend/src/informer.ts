@@ -1,12 +1,12 @@
 import * as k8s from "@kubernetes/client-node";
 import { EventEmitter } from "events";
-import path from "path";
 import {
   ResourceEventType,
   ResourceType,
   type ResourceData,
   type Resources,
 } from "./types";
+import { maskSensitiveData } from "./sanitize";
 
 const kc = new k8s.KubeConfig();
 
@@ -23,11 +23,14 @@ if (process.env.KUBECONFIG) {
 
 const coreApi = kc.makeApiClient(k8s.CoreV1Api);
 const appsApi = kc.makeApiClient(k8s.AppsV1Api);
+const batchApi = kc.makeApiClient(k8s.BatchV1Api);
+const autoscalingApi = kc.makeApiClient(k8s.AutoscalingV2Api);
 const networkingApi = kc.makeApiClient(k8s.NetworkingV1Api);
 const discoveryApi = kc.makeApiClient(k8s.DiscoveryV1Api);
 
 export const k8sEvents = new EventEmitter();
 const logK8sEvents = process.env.LOG_K8S_EVENTS === "true";
+const watchSecrets = process.env.WATCH_SECRETS !== "false";
 
 const resourceCache: Map<string, ResourceData> = new Map();
 const getResourceKey = (type: ResourceType, obj: Resources) =>
@@ -35,12 +38,15 @@ const getResourceKey = (type: ResourceType, obj: Resources) =>
 
 const emitAndCache = (
   eventType: ResourceEventType,
-  { raw, resourceType }: ResourceData,
+  resource: ResourceData,
 ) => {
+  const { raw, resourceType } = resource;
   const key = getResourceKey(resourceType, raw);
+  let sanitized: ResourceData;
 
-  if (eventType === "DELETED") {
+  if (eventType === ResourceEventType.DELETED) {
     resourceCache.delete(key);
+    sanitized = maskSensitiveData(resource);
   } else {
     const cached = resourceCache.get(key);
     if (
@@ -48,21 +54,22 @@ const emitAndCache = (
     ) {
       return;
     }
-    resourceCache.set(key, { raw, resourceType } as ResourceData);
+    sanitized = maskSensitiveData(resource);
+    resourceCache.set(key, sanitized);
   }
 
   if (logK8sEvents) {
     console.log(
-      `[K8S-EVENT] ${eventType} ${resourceType} ${raw.metadata?.namespace ?? ""}/${raw.metadata?.name}`,
+      `[K8S-EVENT] ${eventType} ${resourceType} ${sanitized.raw.metadata?.namespace ?? ""}/${sanitized.raw.metadata?.name}`,
     );
   }
 
   k8sEvents.emit("event", {
     type: eventType,
     resourceType,
-    name: raw.metadata?.name,
-    namespace: raw.metadata?.namespace ?? "",
-    raw: raw,
+    name: sanitized.raw.metadata?.name,
+    namespace: sanitized.raw.metadata?.namespace ?? "",
+    raw: sanitized.raw,
   });
 };
 
@@ -148,16 +155,84 @@ export const persistentVolumeClaimInformer = k8s.makeInformer(
   () => coreApi.listPersistentVolumeClaimForAllNamespaces(),
 );
 
+export const cronJobInformer = k8s.makeInformer(
+  kc,
+  "/apis/batch/v1/cronjobs",
+  () => batchApi.listCronJobForAllNamespaces(),
+);
+
+export const jobInformer = k8s.makeInformer(kc, "/apis/batch/v1/jobs", () =>
+  batchApi.listJobForAllNamespaces(),
+);
+
+export const hpaInformer = k8s.makeInformer(
+  kc,
+  "/apis/autoscaling/v2/horizontalpodautoscalers",
+  () => autoscalingApi.listHorizontalPodAutoscalerForAllNamespaces(),
+);
+
+interface TrackedInformer {
+  informer: k8s.Informer<Resources>;
+  type: ResourceType;
+  retryCount: number;
+  retryTimer: NodeJS.Timeout | null;
+  ready: boolean;
+  started: boolean;
+  startErrorSeen: boolean;
+}
+
+const trackedInformers: TrackedInformer[] = [];
+
+const scheduleRestart = (entry: TrackedInformer) => {
+  if (!entry.started || entry.retryTimer) return;
+
+  entry.ready = false;
+  const delay = Math.min(1000 * 2 ** entry.retryCount, 30000);
+  entry.retryCount += 1;
+
+  entry.retryTimer = setTimeout(() => {
+    entry.retryTimer = null;
+    void startTrackedInformer(entry);
+  }, delay);
+};
+
+const startTrackedInformer = async (entry: TrackedInformer): Promise<void> => {
+  entry.startErrorSeen = false;
+  try {
+    await entry.informer.start();
+    if (!entry.startErrorSeen) {
+      entry.ready = true;
+      entry.retryCount = 0;
+    }
+  } catch (err) {
+    console.error(`Failed to start ${entry.type} informer:`, err);
+    scheduleRestart(entry);
+  }
+};
+
 const setupInformer = (
   informer: k8s.Informer<Resources>,
   type: ResourceType,
 ) => {
-  informer.on("add", (obj) =>
+  const entry: TrackedInformer = {
+    informer,
+    type,
+    retryCount: 0,
+    retryTimer: null,
+    ready: false,
+    started: false,
+    startErrorSeen: false,
+  };
+  trackedInformers.push(entry);
+
+  informer.on("add", (obj) => {
+    entry.ready = true;
+    entry.retryCount = 0;
     emitAndCache(ResourceEventType.ADDED, {
       resourceType: type,
       raw: obj,
-    } as ResourceData),
-  );
+    } as ResourceData);
+  });
   informer.on("update", (obj) =>
     emitAndCache(ResourceEventType.MODIFIED, {
       resourceType: type,
@@ -171,7 +246,9 @@ const setupInformer = (
     } as ResourceData),
   );
   informer.on("error", (err) => {
+    entry.startErrorSeen = true;
     console.error(`${type} Informer error:`, err);
+    scheduleRestart(entry);
   });
 };
 
@@ -185,7 +262,9 @@ setupInformer(ingressInformer, ResourceType.Ingress);
 setupInformer(daemonSetInformer, ResourceType.DaemonSet);
 setupInformer(statefulSetInformer, ResourceType.StatefulSet);
 setupInformer(configMapInformer, ResourceType.ConfigMap);
-setupInformer(secretInformer, ResourceType.Secret);
+if (watchSecrets) {
+  setupInformer(secretInformer, ResourceType.Secret);
+}
 setupInformer(serviceAccountInformer, ResourceType.ServiceAccount);
 setupInformer(endpointSliceInformer, ResourceType.EndpointSlice);
 setupInformer(persistentVolumeInformer, ResourceType.PersistentVolume);
@@ -193,32 +272,31 @@ setupInformer(
   persistentVolumeClaimInformer,
   ResourceType.PersistentVolumeClaim,
 );
+setupInformer(cronJobInformer, ResourceType.CronJob);
+setupInformer(jobInformer, ResourceType.Job);
+setupInformer(hpaInformer, ResourceType.HorizontalPodAutoscaler);
 
 export const getCurrentState = () => {
   return Array.from(resourceCache.values());
 };
 
+export const getResourceById = (id: string): ResourceData | undefined => {
+  return resourceCache.get(id);
+};
+
+export const getInformerStatus = () => {
+  const totalInformers = trackedInformers.length;
+  const readyInformers = trackedInformers.filter((entry) => entry.ready).length;
+  return {
+    readyInformers,
+    totalInformers,
+    resourceCount: resourceCache.size,
+  };
+};
+
 export const startInformers = () => {
-  const informers = [
-    podInformer,
-    deploymentInformer,
-    replicaSetInformer,
-    namespaceInformer,
-    nodeInformer,
-    serviceInformer,
-    ingressInformer,
-    daemonSetInformer,
-    statefulSetInformer,
-    configMapInformer,
-    secretInformer,
-    serviceAccountInformer,
-    endpointSliceInformer,
-    persistentVolumeInformer,
-    persistentVolumeClaimInformer,
-  ];
-  informers.forEach((inf) => {
-    inf.start().catch((err) => {
-      console.error("Failed to start informer:", err);
-    });
+  trackedInformers.forEach((entry) => {
+    entry.started = true;
+    void startTrackedInformer(entry);
   });
 };
