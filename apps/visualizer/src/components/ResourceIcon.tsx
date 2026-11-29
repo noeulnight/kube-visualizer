@@ -19,6 +19,9 @@ const iconMapping: Record<string, string> = {
   EndpointSlice: "ep.svg",
   PersistentVolume: "pv.svg",
   PersistentVolumeClaim: "pvc.svg",
+  CronJob: "cronjob.svg",
+  Job: "job.svg",
+  HorizontalPodAutoscaler: "hpa.svg",
 };
 
 export default function ResourceIcon({

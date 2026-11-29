@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { GraphNode } from "../types/graph";
 import ResourceIcon from "./ResourceIcon";
 
@@ -12,27 +12,89 @@ export default function ResourceSearch({
   onSelectNode,
 }: ResourceSearchProps) {
   const [filterValue, setFilterValue] = useState<string>("");
+  const [activeIndex, setActiveIndex] = useState<number>(0);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    const handleGlobalKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey) {
+        return;
+      }
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      event.preventDefault();
+      inputRef.current?.focus();
+    };
+
+    window.addEventListener("keydown", handleGlobalKeyDown);
+    return () => window.removeEventListener("keydown", handleGlobalKeyDown);
+  }, []);
+
+  const filteredNodes = useMemo(() => {
+    const query = filterValue.trim().toLowerCase();
+    if (!query) return [];
+    return nodes.filter((node) => {
+      const label = node.data.label;
+      return (
+        node.id.toLowerCase().includes(query) ||
+        label.toLowerCase().includes(query)
+      );
+    });
+  }, [filterValue, nodes]);
+
+  const resultNodes = useMemo(
+    () => filteredNodes.slice(0, 15),
+    [filteredNodes],
+  );
+
+  const clampedActiveIndex =
+    resultNodes.length === 0
+      ? 0
+      : Math.min(activeIndex, resultNodes.length - 1);
 
   const handleSelect = (nodeId: string) => {
     const node = nodes.find((n) => n.id === nodeId);
     if (node) {
       onSelectNode(nodeId);
       setFilterValue("");
+      setActiveIndex(0);
     }
   };
 
-  const filteredNodes = filterValue
-    ? nodes.filter((node) => {
-        const label = node.data.label;
-        return (
-          node.id.toLowerCase().includes(filterValue.toLowerCase()) ||
-          label.toLowerCase().includes(filterValue.toLowerCase())
-        );
-      })
-    : [];
-
-  // Limit to top 15 results
-  const resultNodes = filteredNodes.slice(0, 15);
+  const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "ArrowDown") {
+      if (resultNodes.length === 0) return;
+      event.preventDefault();
+      setActiveIndex((prev) => (prev + 1) % resultNodes.length);
+    } else if (event.key === "ArrowUp") {
+      if (resultNodes.length === 0) return;
+      event.preventDefault();
+      setActiveIndex(
+        (prev) => (prev - 1 + resultNodes.length) % resultNodes.length,
+      );
+    } else if (event.key === "Enter") {
+      const selected = resultNodes[clampedActiveIndex];
+      if (selected) {
+        event.preventDefault();
+        handleSelect(selected.id);
+        inputRef.current?.blur();
+      }
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      setFilterValue("");
+      setActiveIndex(0);
+      inputRef.current?.blur();
+    }
+  };
 
   return (
     <div className="flex w-full flex-col gap-2 sm:w-96">
@@ -50,16 +112,26 @@ export default function ResourceSearch({
           />
         </svg>
         <input
+          ref={inputRef}
           type="text"
           className="bg-transparent border-none outline-none text-white text-xs flex-1"
-          placeholder="Search resources by name..."
+          placeholder="Search resources... (press /)"
           value={filterValue}
-          onChange={(e) => setFilterValue(e.target.value)}
+          onChange={(e) => {
+            setFilterValue(e.target.value);
+            setActiveIndex(0);
+          }}
+          onKeyDown={handleKeyDown}
         />
         {filterValue && (
           <button
-            onClick={() => setFilterValue("")}
+            type="button"
+            onClick={() => {
+              setFilterValue("");
+              setActiveIndex(0);
+            }}
             className="text-white/30 hover:text-white/70 transition-colors"
+            aria-label="Clear search"
           >
             <svg
               className="w-3 h-3"
@@ -81,20 +153,20 @@ export default function ResourceSearch({
       {resultNodes.length > 0 && (
         <div className="flex max-h-[42vh] w-full flex-col overflow-hidden rounded-lg border border-white/10 bg-white/5 shadow-xl backdrop-blur-md sm:max-h-[85vh] sm:w-96">
           <div className="overflow-y-auto no-scrollbar">
-            {resultNodes.map((node) => {
-              // Extract type from node.type or id
-              const resourceType =
-                Object.keys(typeDisplayMap).find(
-                  (key) => typeDisplayMap[key].toLowerCase() === node.type,
-                ) || "Pod";
-
+            {resultNodes.map((node, index) => {
+              const resourceType = node.id.split(":")[0] || "Pod";
               const label = node.data.label || node.id;
+              const isActive = index === clampedActiveIndex;
 
               return (
                 <button
                   key={node.id}
+                  type="button"
                   onClick={() => handleSelect(node.id)}
-                  className="w-full flex items-center gap-3 p-2 hover:bg-white/10 transition-colors text-left group border-b border-white/[0.02]"
+                  onMouseEnter={() => setActiveIndex(index)}
+                  className={`w-full flex items-center gap-3 p-2 transition-colors text-left group border-b border-white/[0.02] ${
+                    isActive ? "bg-white/15" : "hover:bg-white/10"
+                  }`}
                 >
                   <ResourceIcon
                     resourceType={resourceType}
@@ -104,7 +176,7 @@ export default function ResourceSearch({
                     <div className="text-xs text-white font-medium truncate group-hover:text-blue-400">
                       {label}
                     </div>
-                    <div className="text-[10px] text-white/40 truncate font-mono">
+                    <div className="text-[10px] text-white/40 truncate">
                       {node.id}
                     </div>
                   </div>
@@ -122,21 +194,3 @@ export default function ResourceSearch({
     </div>
   );
 }
-
-const typeDisplayMap: Record<string, string> = {
-  Namespace: "namespace",
-  Node: "node",
-  Pod: "pod",
-  Service: "service",
-  Ingress: "ingress",
-  Deployment: "deployment",
-  ReplicaSet: "replicaSet",
-  DaemonSet: "daemonSet",
-  StatefulSet: "statefulSet",
-  ConfigMap: "configMap",
-  Secret: "secret",
-  ServiceAccount: "serviceAccount",
-  EndpointSlice: "endpointSlice",
-  PersistentVolume: "persistentVolume",
-  PersistentVolumeClaim: "persistentVolumeClaim",
-};

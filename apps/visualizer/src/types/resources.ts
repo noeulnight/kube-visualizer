@@ -5,7 +5,6 @@ export interface ResourceMetadata {
   creationTimestamp?: string;
   uid?: string;
   labels?: Record<string, string>;
-  annotations?: Record<string, string>;
 }
 
 export interface ResourceCondition {
@@ -27,6 +26,11 @@ export interface ResourceStatus {
   observedGeneration?: number;
   readyReplicas?: number;
   replicas?: number;
+  active?: number;
+  succeeded?: number;
+  failed?: number;
+  currentReplicas?: number;
+  desiredReplicas?: number;
   conditions?: ResourceCondition[];
   containerStatuses?: ContainerStatus[];
   [key: string]: unknown;
@@ -44,6 +48,13 @@ export interface ResourceSpec {
   replicas?: number;
   strategy?: {
     type?: string;
+  };
+  schedule?: string;
+  minReplicas?: number;
+  maxReplicas?: number;
+  scaleTargetRef?: {
+    kind?: string;
+    name?: string;
   };
   [key: string]: unknown;
 }
@@ -110,4 +121,7 @@ export const typeMapping: Record<string, string> = {
   EndpointSlice: "endpointSlice",
   PersistentVolume: "persistentVolume",
   PersistentVolumeClaim: "persistentVolumeClaim",
+  CronJob: "cronJob",
+  Job: "job",
+  HorizontalPodAutoscaler: "horizontalPodAutoscaler",
 };

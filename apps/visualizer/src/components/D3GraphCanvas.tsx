@@ -1,9 +1,11 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
+  type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import * as d3 from "d3";
@@ -13,14 +15,21 @@ import {
   graphNodeWidth,
   type GraphEdge,
   type GraphNode,
+  type NodeHealth,
 } from "../types/graph";
+
+export interface FocusRequest {
+  nodeId: string;
+  seq: number;
+}
 
 interface D3GraphCanvasProps {
   nodes: GraphNode[];
   edges: GraphEdge[];
   selectedNodeId: string | null;
-  focusedNodeId: string | null;
+  focusRequest: FocusRequest | null;
   onNodeClick: (nodeId: string) => void;
+  onBackgroundClick?: () => void;
   onInitialRenderComplete?: () => void;
 }
 
@@ -48,11 +57,9 @@ interface SimLink extends d3.SimulationLinkDatum<SimNode> {
   type: string;
 }
 
-const compactNodeRadius = 7;
-const detailNodeRadius = 10;
+const nodeRadius = 10;
 const selectedNodeRadius = 13;
-const compactIconSize = 12;
-const detailIconSize = 18;
+const iconSize = 16;
 
 const typeColors: Record<string, string> = {
   namespace: "#9467bd",
@@ -70,19 +77,30 @@ const typeColors: Record<string, string> = {
   endpointSlice: "#22c55e",
   persistentVolume: "#64748b",
   persistentVolumeClaim: "#0ea5e9",
+  cronJob: "#84cc16",
+  job: "#a3e635",
+  horizontalPodAutoscaler: "#ec4899",
 };
 
-const getNodeCenter = (node: GraphNode) => ({
-  x: node.position.x + graphNodeWidth / 2,
-  y: node.position.y + graphNodeHeight / 2,
-});
+const healthRingColors: Record<Exclude<NodeHealth, "healthy" | "unknown">, string> = {
+  warning: "#f59e0b",
+  error: "#ef4444",
+};
+
+const healthTextColors: Record<NodeHealth, string> = {
+  healthy: "text-green-400",
+  warning: "text-amber-400",
+  error: "text-red-400",
+  unknown: "text-white/50",
+};
 
 export default function D3GraphCanvas({
   nodes,
   edges,
   selectedNodeId,
-  focusedNodeId,
+  focusRequest,
   onNodeClick,
+  onBackgroundClick,
   onInitialRenderComplete,
 }: D3GraphCanvasProps) {
   const svgRef = useRef<SVGSVGElement | null>(null);
@@ -90,43 +108,90 @@ export default function D3GraphCanvas({
   const zoomRef = useRef<ZoomBehavior<SVGSVGElement, unknown> | null>(null);
   const simulationRef = useRef<d3.Simulation<SimNode, SimLink> | null>(null);
   const simNodeByIdRef = useRef<Map<string, SimNode>>(new Map());
+  const positionsRef = useRef<Map<string, { x: number; y: number }>>(new Map());
+  const nodeElementsRef = useRef<Map<string, SVGGElement>>(new Map());
+  const edgeElementsRef = useRef<Map<string, SVGLineElement>>(new Map());
   const nodesRef = useRef<GraphNode[]>(nodes);
-  const zoomBucketRef = useRef<"detail" | "simple">("detail");
+  const edgesByIdRef = useRef<Map<string, GraphEdge>>(new Map());
   const dragStateRef = useRef<DragState | null>(null);
+  const bgPointerDownRef = useRef<{ x: number; y: number } | null>(null);
   const didInitialFitRef = useRef(false);
-  const [zoomBucket, setZoomBucket] = useState<"detail" | "simple">("detail");
-  const [dragPositions, setDragPositions] = useState<
-    Record<string, GraphNode["position"]>
-  >({});
   const [hoveredNode, setHoveredNode] = useState<HoveredNode | null>(null);
 
-  const displayNodes = useMemo(
-    () =>
-      nodes.map((node) => ({
-        ...node,
-        position: dragPositions[node.id] ?? node.position,
-      })),
-    [dragPositions, nodes],
+  const nodeById = useMemo(
+    () => new Map(nodes.map((node) => [node.id, node])),
+    [nodes],
+  );
+  const edgesById = useMemo(
+    () => new Map(edges.map((edge) => [edge.id, edge])),
+    [edges],
   );
 
   useEffect(() => {
-    nodesRef.current = displayNodes;
-  }, [displayNodes]);
+    nodesRef.current = nodes;
+  }, [nodes]);
 
-  const nodeById = useMemo(
-    () => new Map(displayNodes.map((node) => [node.id, node])),
-    [displayNodes],
-  );
+  useEffect(() => {
+    edgesByIdRef.current = edgesById;
+  }, [edgesById]);
+
+  const applyPositionsToDom = useCallback(() => {
+    nodeElementsRef.current.forEach((el, id) => {
+      const pos = positionsRef.current.get(id);
+      if (pos) {
+        el.setAttribute("transform", `translate(${pos.x}, ${pos.y})`);
+      }
+    });
+
+    edgeElementsRef.current.forEach((el, id) => {
+      const edge = edgesByIdRef.current.get(id);
+      if (!edge) return;
+      const sourcePos = positionsRef.current.get(edge.source);
+      const targetPos = positionsRef.current.get(edge.target);
+      if (!sourcePos || !targetPos) return;
+      el.setAttribute("x1", String(sourcePos.x));
+      el.setAttribute("y1", String(sourcePos.y));
+      el.setAttribute("x2", String(targetPos.x));
+      el.setAttribute("y2", String(targetPos.y));
+    });
+  }, []);
+
+  useLayoutEffect(() => {
+    applyPositionsToDom();
+  });
+
   const hoveredGraphNode = hoveredNode
     ? nodeById.get(hoveredNode.id) || null
     : null;
-  const hoveredEdgeCount = hoveredGraphNode
-    ? edges.filter(
-        (edge) =>
-          edge.source === hoveredGraphNode.id || edge.target === hoveredGraphNode.id,
-      ).length
-    : 0;
-  const hoveredNamespace = hoveredGraphNode?.id.split(":")[1]?.split("/")[0];
+  const hoveredEdgeCount = useMemo(() => {
+    if (!hoveredGraphNode) return 0;
+    return edges.filter(
+      (edge) =>
+        edge.source === hoveredGraphNode.id ||
+        edge.target === hoveredGraphNode.id,
+    ).length;
+  }, [edges, hoveredGraphNode]);
+  const hoveredNamespace = hoveredGraphNode?.data.namespace;
+
+  const { connectedNodeIds, connectedEdgeIds } = useMemo(() => {
+    if (!selectedNodeId) {
+      return {
+        connectedNodeIds: null as Set<string> | null,
+        connectedEdgeIds: null as Set<string> | null,
+      };
+    }
+
+    const nodeSet = new Set<string>([selectedNodeId]);
+    const edgeSet = new Set<string>();
+    for (const edge of edges) {
+      if (edge.source === selectedNodeId || edge.target === selectedNodeId) {
+        edgeSet.add(edge.id);
+        nodeSet.add(edge.source);
+        nodeSet.add(edge.target);
+      }
+    }
+    return { connectedNodeIds: nodeSet, connectedEdgeIds: edgeSet };
+  }, [edges, selectedNodeId]);
 
   const nodeIdsKey = useMemo(
     () => nodes.map((node) => node.id).sort().join("|"),
@@ -136,14 +201,7 @@ export default function D3GraphCanvas({
     () => edges.map((edge) => edge.id).sort().join("|"),
     [edges],
   );
-  const nodesById = useMemo(
-    () => new Map(nodes.map((node) => [node.id, node])),
-    [nodes],
-  );
-  const edgesById = useMemo(
-    () => new Map(edges.map((edge) => [edge.id, edge])),
-    [edges],
-  );
+
   const getGraphPoint = useCallback((event: ReactPointerEvent) => {
     const svg = svgRef.current;
     if (!svg) return null;
@@ -167,18 +225,23 @@ export default function D3GraphCanvas({
 
       event.stopPropagation();
       event.currentTarget.setPointerCapture(event.pointerId);
+
+      const center = positionsRef.current.get(node.id) ?? {
+        x: node.position.x + graphNodeWidth / 2,
+        y: node.position.y + graphNodeHeight / 2,
+      };
       dragStateRef.current = {
         nodeId: node.id,
-        offsetX: point.x - node.position.x,
-        offsetY: point.y - node.position.y,
+        offsetX: point.x - center.x,
+        offsetY: point.y - center.y,
         pointerId: event.pointerId,
         didMove: false,
       };
 
       const simNode = simNodeByIdRef.current.get(node.id);
       if (simNode && simulationRef.current) {
-        simNode.fx = getNodeCenter(node).x;
-        simNode.fy = getNodeCenter(node).y;
+        simNode.fx = center.x;
+        simNode.fy = center.y;
         simulationRef.current.alphaTarget(0.3).restart();
       }
     },
@@ -194,16 +257,21 @@ export default function D3GraphCanvas({
       if (!point) return;
 
       event.stopPropagation();
-      const nextPosition = {
+      const nextCenter = {
         x: point.x - dragState.offsetX,
         y: point.y - dragState.offsetY,
       };
       dragState.didMove = true;
+      positionsRef.current.set(dragState.nodeId, nextCenter);
+
       const simNode = simNodeByIdRef.current.get(dragState.nodeId);
       if (simNode) {
-        simNode.fx = nextPosition.x + graphNodeWidth / 2;
-        simNode.fy = nextPosition.y + graphNodeHeight / 2;
+        simNode.fx = nextCenter.x;
+        simNode.fy = nextCenter.y;
       }
+
+      applyPositionsToDom();
+
       setHoveredNode((current) =>
         current?.id === dragState.nodeId
           ? {
@@ -213,12 +281,8 @@ export default function D3GraphCanvas({
             }
           : current,
       );
-      setDragPositions((currentPositions) => ({
-        ...currentPositions,
-        [dragState.nodeId]: nextPosition,
-      }));
     },
-    [getGraphPoint],
+    [applyPositionsToDom, getGraphPoint],
   );
 
   const handleNodePointerUp = useCallback(
@@ -244,43 +308,47 @@ export default function D3GraphCanvas({
     [onNodeClick],
   );
 
-  const fitView = useCallback(
-    (duration = 450) => {
-      const svg = svgRef.current;
-      const currentNodes = nodesRef.current;
-      if (!svg || !zoomRef.current || currentNodes.length === 0) return;
+  const fitView = useCallback((duration = 450) => {
+    const svg = svgRef.current;
+    const currentNodes = nodesRef.current;
+    if (!svg || !zoomRef.current || currentNodes.length === 0) return;
 
-      const width = svg.clientWidth;
-      const height = svg.clientHeight;
-      if (width === 0 || height === 0) return;
+    const width = svg.clientWidth;
+    const height = svg.clientHeight;
+    if (width === 0 || height === 0) return;
 
-      const minX = d3.min(currentNodes, (node) => node.position.x) ?? 0;
-      const minY = d3.min(currentNodes, (node) => node.position.y) ?? 0;
-      const maxX =
-        (d3.max(currentNodes, (node) => node.position.x) ?? 0) + graphNodeWidth;
-      const maxY =
-        (d3.max(currentNodes, (node) => node.position.y) ?? 0) +
-        graphNodeHeight;
-      const graphWidth = Math.max(maxX - minX, graphNodeWidth);
-      const graphHeight = Math.max(maxY - minY, graphNodeHeight);
-      const scale = Math.min(
-        1.2,
-        Math.max(
-          0.15,
-          Math.min(width / graphWidth, height / graphHeight) * 0.85,
-        ),
-      );
-      const x = (width - graphWidth * scale) / 2 - minX * scale;
-      const y = (height - graphHeight * scale) / 2 - minY * scale;
-      const transform = d3.zoomIdentity.translate(x, y).scale(scale);
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const node of currentNodes) {
+      const center = positionsRef.current.get(node.id);
+      const cx = center?.x ?? node.position.x + graphNodeWidth / 2;
+      const cy = center?.y ?? node.position.y + graphNodeHeight / 2;
+      minX = Math.min(minX, cx - graphNodeWidth / 2);
+      minY = Math.min(minY, cy - graphNodeHeight / 2);
+      maxX = Math.max(maxX, cx + graphNodeWidth / 2);
+      maxY = Math.max(maxY, cy + graphNodeHeight / 2);
+    }
 
-      d3.select(svg)
-        .transition()
-        .duration(duration)
-        .call(zoomRef.current.transform, transform);
-    },
-    [],
-  );
+    const graphWidth = Math.max(maxX - minX, graphNodeWidth);
+    const graphHeight = Math.max(maxY - minY, graphNodeHeight);
+    const scale = Math.min(
+      1.2,
+      Math.max(
+        0.15,
+        Math.min(width / graphWidth, height / graphHeight) * 0.85,
+      ),
+    );
+    const x = (width - graphWidth * scale) / 2 - minX * scale;
+    const y = (height - graphHeight * scale) / 2 - minY * scale;
+    const transform = d3.zoomIdentity.translate(x, y).scale(scale);
+
+    d3.select(svg)
+      .transition()
+      .duration(duration)
+      .call(zoomRef.current.transform, transform);
+  }, []);
 
   useEffect(() => {
     const svg = svgRef.current;
@@ -296,12 +364,8 @@ export default function D3GraphCanvas({
         return event.type === "wheel";
       })
       .on("zoom", (event: D3ZoomEvent<SVGSVGElement, unknown>) => {
-        d3.select(viewport).attr("transform", event.transform.toString());
-        const nextBucket = event.transform.k < 0.55 ? "simple" : "detail";
-        if (zoomBucketRef.current !== nextBucket) {
-          zoomBucketRef.current = nextBucket;
-          setZoomBucket(nextBucket);
-        }
+        viewport.setAttribute("transform", event.transform.toString());
+        viewport.classList.toggle("d3-zoom-compact", event.transform.k < 0.55);
       });
 
     zoomRef.current = zoom;
@@ -316,13 +380,10 @@ export default function D3GraphCanvas({
   useEffect(() => {
     simulationRef.current?.stop();
 
-    const currentNodeById = new Map(
-      nodesRef.current.map((node) => [node.id, node]),
-    );
     const currentNodes = nodeIdsKey
       ? nodeIdsKey
           .split("|")
-          .map((nodeId) => nodesById.get(nodeId))
+          .map((nodeId) => nodeById.get(nodeId))
           .filter((node): node is GraphNode => Boolean(node))
       : [];
     const currentEdges = edgeIdsKey
@@ -334,10 +395,9 @@ export default function D3GraphCanvas({
     const columns = Math.max(1, Math.ceil(Math.sqrt(currentNodes.length)));
     const spacing = 42;
     const simNodes: SimNode[] = currentNodes.map((node, index) => {
-      const currentNode = currentNodeById.get(node.id);
-      if (currentNode) {
-        const center = getNodeCenter(currentNode);
-        return { id: node.id, x: center.x, y: center.y };
+      const existingCenter = positionsRef.current.get(node.id);
+      if (existingCenter) {
+        return { id: node.id, x: existingCenter.x, y: existingCenter.y };
       }
 
       const column = index % columns;
@@ -375,23 +435,34 @@ export default function D3GraphCanvas({
       .force("x", d3.forceX<SimNode>(0).strength(0.12))
       .force("y", d3.forceY<SimNode>(0).strength(0.12));
 
+    const preTicks = didInitialFitRef.current ? 15 : 80;
+    if (simNodes.length > 0) {
+      simulation.tick(preTicks);
+    }
+
+    const nextPositions = new Map<string, { x: number; y: number }>();
+    for (const simNode of simNodes) {
+      nextPositions.set(simNode.id, {
+        x: simNode.x ?? 0,
+        y: simNode.y ?? 0,
+      });
+    }
+    positionsRef.current = nextPositions;
+    applyPositionsToDom();
+
     let animationFrame: number | null = null;
     simulation.on("tick", () => {
       if (animationFrame !== null) return;
 
       animationFrame = requestAnimationFrame(() => {
         animationFrame = null;
-        setDragPositions(
-          Object.fromEntries(
-            simNodes.map((node) => [
-              node.id,
-              {
-                x: (node.x ?? 0) - graphNodeWidth / 2,
-                y: (node.y ?? 0) - graphNodeHeight / 2,
-              },
-            ]),
-          ),
-        );
+        for (const simNode of simNodes) {
+          positionsRef.current.set(simNode.id, {
+            x: simNode.x ?? 0,
+            y: simNode.y ?? 0,
+          });
+        }
+        applyPositionsToDom();
       });
     });
 
@@ -403,16 +474,16 @@ export default function D3GraphCanvas({
       }
       simulation.stop();
     };
-  }, [edgeIdsKey, edgesById, nodeIdsKey, nodesById]);
+  }, [applyPositionsToDom, edgeIdsKey, edgesById, nodeById, nodeIdsKey]);
 
   useEffect(() => {
-    if (didInitialFitRef.current || displayNodes.length === 0) return;
+    if (didInitialFitRef.current || nodes.length === 0) return;
     didInitialFitRef.current = true;
     fitView();
-  }, [displayNodes.length, fitView]);
+  }, [fitView, nodes.length]);
 
   useEffect(() => {
-    if (!onInitialRenderComplete || displayNodes.length === 0) return;
+    if (!onInitialRenderComplete || nodes.length === 0) return;
 
     let firstFrame: number | null = null;
     let secondFrame: number | null = null;
@@ -420,7 +491,7 @@ export default function D3GraphCanvas({
       firstFrame = requestAnimationFrame(() => {
         secondFrame = requestAnimationFrame(onInitialRenderComplete);
       });
-    }, 550);
+    }, 350);
 
     return () => {
       window.clearTimeout(timeout);
@@ -431,20 +502,17 @@ export default function D3GraphCanvas({
         cancelAnimationFrame(secondFrame);
       }
     };
-  }, [displayNodes.length, onInitialRenderComplete]);
+  }, [nodes.length, onInitialRenderComplete]);
 
   useEffect(() => {
     const svg = svgRef.current;
-    if (!svg || !zoomRef.current || !focusedNodeId) return;
+    if (!svg || !zoomRef.current || !focusRequest) return;
 
-    const node = nodesRef.current.find(
-      (candidate) => candidate.id === focusedNodeId,
-    );
-    if (!node) return;
+    const center = positionsRef.current.get(focusRequest.nodeId);
+    if (!center) return;
 
     const width = svg.clientWidth;
     const height = svg.clientHeight;
-    const center = getNodeCenter(node);
     const scale = 1.3;
     const transform = d3.zoomIdentity
       .translate(width / 2 - center.x * scale, height / 2 - center.y * scale)
@@ -452,20 +520,36 @@ export default function D3GraphCanvas({
 
     d3.select(svg)
       .transition()
-      .duration(800)
+      .duration(650)
       .call(zoomRef.current.transform, transform);
-  }, [focusedNodeId]);
-
-  const currentNodeRadius = zoomBucket === "detail"
-    ? detailNodeRadius
-    : compactNodeRadius;
-  const currentIconSize = zoomBucket === "detail"
-    ? detailIconSize
-    : compactIconSize;
+  }, [focusRequest]);
 
   return (
     <div className="relative h-full w-full bg-black">
-      <svg ref={svgRef} className="h-full w-full cursor-grab active:cursor-grabbing">
+      <svg
+        ref={svgRef}
+        className="h-full w-full cursor-grab active:cursor-grabbing"
+        onPointerDown={(event) => {
+          const target = event.target as Element | null;
+          if (target?.closest("[data-node-drag-handle]")) {
+            bgPointerDownRef.current = null;
+            return;
+          }
+          bgPointerDownRef.current = { x: event.clientX, y: event.clientY };
+        }}
+        onPointerUp={(event) => {
+          const start = bgPointerDownRef.current;
+          bgPointerDownRef.current = null;
+          if (!start) return;
+          const target = event.target as Element | null;
+          if (target?.closest("[data-node-drag-handle]")) return;
+          if (
+            Math.hypot(event.clientX - start.x, event.clientY - start.y) < 5
+          ) {
+            onBackgroundClick?.();
+          }
+        }}
+      >
         <defs>
           <pattern
             id="grid"
@@ -485,26 +569,31 @@ export default function D3GraphCanvas({
         <g ref={viewportRef}>
           <g>
             {edges.map((edge) => {
-              const source = nodeById.get(edge.source);
-              const target = nodeById.get(edge.target);
-              if (!source || !target) return null;
-
-              const start = getNodeCenter(source);
-              const end = getNodeCenter(target);
+              const isHighlighted = connectedEdgeIds
+                ? connectedEdgeIds.has(edge.id)
+                : false;
+              const isDimmed = connectedEdgeIds ? !isHighlighted : false;
 
               return (
                 <g
                   key={edge.id}
-                  className={edge.animated && zoomBucket === "detail" ? "d3-edge-flow" : ""}
+                  className={edge.animated ? "d3-edge-flow" : ""}
                 >
                   <line
-                    x1={start.x}
-                    y1={start.y}
-                    x2={end.x}
-                    y2={end.y}
+                    ref={(el) => {
+                      if (el) {
+                        edgeElementsRef.current.set(edge.id, el);
+                      } else {
+                        edgeElementsRef.current.delete(edge.id);
+                      }
+                    }}
                     stroke={edge.style.stroke}
-                    strokeOpacity="0.6"
-                    strokeWidth={edge.style.strokeWidth}
+                    strokeOpacity={
+                      isHighlighted ? 0.95 : isDimmed ? 0.08 : 0.6
+                    }
+                    strokeWidth={
+                      isHighlighted ? 1.3 : edge.style.strokeWidth
+                    }
                     strokeLinecap="round"
                   />
                 </g>
@@ -512,17 +601,32 @@ export default function D3GraphCanvas({
             })}
           </g>
           <g stroke="#fff" strokeWidth="1.5">
-            {displayNodes.map((node) => {
+            {nodes.map((node) => {
               const selected = selectedNodeId === node.id;
-              const center = getNodeCenter(node);
               const color = typeColors[node.type] || "#7f7f7f";
+              const radius = selected ? selectedNodeRadius : nodeRadius;
+              const isDimmed = connectedNodeIds
+                ? !connectedNodeIds.has(node.id)
+                : false;
+              const ringColor =
+                node.data.health === "error" || node.data.health === "warning"
+                  ? healthRingColors[node.data.health]
+                  : null;
 
               return (
                 <g
                   key={node.id}
-                  transform={`translate(${center.x}, ${center.y})`}
+                  ref={(el) => {
+                    if (el) {
+                      nodeElementsRef.current.set(node.id, el);
+                    } else {
+                      nodeElementsRef.current.delete(node.id);
+                    }
+                  }}
                   role="button"
                   tabIndex={0}
+                  aria-label={`${node.type} ${node.data.label}`}
+                  opacity={isDimmed ? 0.18 : 1}
                   onPointerDown={(event) => handleNodePointerDown(node, event)}
                   onPointerMove={handleNodePointerMove}
                   onPointerUp={handleNodePointerUp}
@@ -534,25 +638,56 @@ export default function D3GraphCanvas({
                     })
                   }
                   onPointerLeave={() => setHoveredNode(null)}
-                  className="cursor-move"
+                  onKeyDown={(event: ReactKeyboardEvent<SVGGElement>) => {
+                    if (event.key === "Enter" || event.key === " ") {
+                      event.preventDefault();
+                      onNodeClick(node.id);
+                    }
+                  }}
+                  className="cursor-move outline-none"
                   data-node-drag-handle="true"
                 >
+                  {ringColor && (
+                    <circle
+                      r={radius + 2.5}
+                      fill="none"
+                      stroke={ringColor}
+                      strokeWidth={1.2}
+                    />
+                  )}
                   <circle
-                    r={selected ? selectedNodeRadius : currentNodeRadius}
+                    r={radius}
                     fill={color}
-                    fillOpacity={zoomBucket === "detail" ? 0.22 : 0.9}
+                    fillOpacity={0.28}
                     stroke={selected ? "#bfdbfe" : "none"}
                     strokeWidth={selected ? 0.7 : 0}
                   />
                   <image
                     href={`/k8s/${node.data.icon}`}
-                    x={-currentIconSize / 2}
-                    y={-currentIconSize / 2}
-                    width={currentIconSize}
-                    height={currentIconSize}
+                    x={-iconSize / 2}
+                    y={-iconSize / 2}
+                    width={iconSize}
+                    height={iconSize}
                     preserveAspectRatio="xMidYMid meet"
                     className="pointer-events-none"
                   />
+                  {selectedNodeId && connectedNodeIds?.has(node.id) && (
+                    <text
+                      y={radius + 9}
+                      textAnchor="middle"
+                      fontSize={6.5}
+                      fontWeight={selected ? 600 : 400}
+                      fill={selected ? "#ffffff" : "rgba(255,255,255,0.8)"}
+                      stroke="rgba(0,0,0,0.9)"
+                      strokeWidth={2.2}
+                      paintOrder="stroke"
+                      className="pointer-events-none select-none"
+                    >
+                      {node.data.label.length > 22
+                        ? `${node.data.label.slice(0, 21)}…`
+                        : node.data.label}
+                    </text>
+                  )}
                 </g>
               );
             })}
@@ -584,23 +719,33 @@ export default function D3GraphCanvas({
           <div className="space-y-0.5 text-[11px] text-white/60">
             <div>
               <span className="text-white/40">Type</span>{" "}
-              <span className="font-mono text-white/80">
+              <span className="text-white/80">
                 {hoveredGraphNode.type}
               </span>
             </div>
             {hoveredNamespace !== undefined && hoveredNamespace !== "" && (
               <div>
                 <span className="text-white/40">Namespace</span>{" "}
-                <span className="font-mono text-white/80">
+                <span className="text-white/80">
                   {hoveredNamespace}
+                </span>
+              </div>
+            )}
+            {hoveredGraphNode.data.health !== "unknown" && (
+              <div>
+                <span className="text-white/40">Health</span>{" "}
+                <span
+                  className={`font-semibold ${healthTextColors[hoveredGraphNode.data.health]}`}
+                >
+                  {hoveredGraphNode.data.health}
                 </span>
               </div>
             )}
             <div>
               <span className="text-white/40">Edges</span>{" "}
-              <span className="font-mono text-white/80">{hoveredEdgeCount}</span>
+              <span className="tabular-nums text-white/80">{hoveredEdgeCount}</span>
             </div>
-            <div className="truncate font-mono text-white/45">
+            <div className="truncate text-white/45">
               {hoveredGraphNode.id}
             </div>
           </div>
