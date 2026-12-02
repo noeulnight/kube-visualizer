@@ -19,8 +19,6 @@ RUN pnpm --filter backend build
 # Production stage
 FROM node:24.23.0-bookworm-slim AS production
 
-RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
-
 WORKDIR /app
 
 RUN corepack enable
