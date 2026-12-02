@@ -18,6 +18,10 @@ RUN pnpm --filter visualizer build
 # Production stage
 FROM nginxinc/nginx-unprivileged:alpine
 
+USER root
+RUN apk upgrade --no-cache
+USER 101
+
 # Copy built files from builder
 COPY --from=builder /app/apps/visualizer/dist /usr/share/nginx/html
 
