@@ -1,5 +1,5 @@
 # Build stage
-FROM node:20-slim AS builder
+FROM node:24.23.0-bookworm-slim AS builder
 
 WORKDIR /app
 
@@ -17,7 +17,7 @@ COPY apps/backend ./apps/backend
 RUN pnpm --filter backend build
 
 # Production stage
-FROM node:20-slim AS production
+FROM node:24.23.0-bookworm-slim AS production
 
 WORKDIR /app
 
